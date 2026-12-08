@@ -1,8 +1,9 @@
 // Checkout shipping methods (India): Free / Standard / Express.
 // Every method is managed from Admin > Settings > Shipping Methods:
 // price, delivery-time (ETA) text, and an enable/disable switch.
-// AruhiHandlooms: ALL methods default to disabled, so checkout keeps using the existing
-// flat-rate / free-shipping-threshold logic (lib/pincode-api.ts) until you enable methods in admin.
+// AruhiHandlooms: "Free Shipping" is ON by default so the Shipping Method card shows at checkout.
+// Standard / Express are OFF; turn them on (and set price / ETA) in Admin > Settings > GST & Shipping.
+// If you switch every method off, checkout falls back to the flat-rate / threshold logic (lib/pincode-api.ts).
 // (The original defaults match Google Merchant Center ("Free shipping, all orders", transit 3-5 days after
 // dispatch, see lib/store-policy.ts): Standard is free for everyone, Express is an optional paid
 // upgrade, and the separate "Free" method is off so customers don't see two identical free options.)
@@ -29,7 +30,7 @@ export const SHIPPING_METHOD_IDS: ShippingMethodId[] = ['free', 'standard', 'exp
 
 export const DEFAULT_SHIPPING_METHODS: ShippingMethodsConfig = {
   free: {
-    enabled: false,
+    enabled: true,
     label: 'Free Shipping',
     price: 0,
     eta_min_days: STORE_POLICY.transitMinDays,
