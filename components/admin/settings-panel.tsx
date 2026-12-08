@@ -87,6 +87,9 @@ import {
   SelectItem,
 } from '@/components/ui/select';
 import { toast } from 'sonner';
+import CheckoutButtonsPanel from '@/components/admin/checkout-buttons-panel';
+import CheckoutGuestBannerPanel from '@/components/admin/checkout-guest-banner-panel';
+import CheckoutVoicePanel from '@/components/admin/checkout-voice-panel';
 
 export default function SettingsPanel() {
   const [form, setForm] = useState<StoreInfo | null>(null);
@@ -2178,6 +2181,32 @@ export default function SettingsPanel() {
           the fastest way to fully revert to pre-AVIF behavior for
           everyone if a product image is ever flagged/disapproved
           anywhere for a possibly-AVIF-related reason. */}
+            <div className="mt-8">
+        <h2 className="font-serif text-2xl font-bold text-primary">Checkout Pay Buttons</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Show or hide the Pay Online / Cash on Delivery button under the payment options, and the
+          sticky bottom pay button on mobile.
+        </p>
+        <CheckoutButtonsPanel />
+      </div>
+
+      <div className="mt-8">
+        <h2 className="font-serif text-2xl font-bold text-primary">Checkout Guest Line (Log in / Sign up)</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          The single line of text at the top of checkout with Log in and Sign up links, shown to
+          guests. Edit its text or turn it off completely.
+        </p>
+        <CheckoutGuestBannerPanel />
+      </div>
+
+      <div className="mt-8">
+        <h2 className="font-serif text-2xl font-bold text-primary">Checkout Voice Assistant &amp; Location Button</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Turn off “Speak to fill details” (voice assistant) and the “Use my current location” button on checkout.
+        </p>
+        <CheckoutVoicePanel />
+      </div>
+
       <div className="mt-8">
         <h2 className="font-serif text-2xl font-bold text-primary">AVIF Format</h2>
         <p className="mt-1 text-sm text-muted-foreground">
