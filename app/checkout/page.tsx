@@ -8,7 +8,7 @@ import { toPublicMediaUrl } from '@/lib/media-url';
 import NextScript from 'next/script';
 import { useRouter } from 'next/navigation';
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Lock, Check, Loader2, CreditCard, Tag, X, AlertCircle, Wallet, Sparkles, Gift, Store, Minus, Plus, ChevronRight, ChevronDown, BadgePercent, BadgeCheck, MapPin, Phone, Pencil } from 'lucide-react';
+import { Lock, Check, Loader2, CreditCard, Tag, X, AlertCircle, Wallet, Truck, Sparkles, Gift, Store, Minus, Plus, ChevronRight, ChevronDown, BadgePercent, BadgeCheck, MapPin, Phone, Pencil } from 'lucide-react';
 import {
   useCart,
   usePaymentDiscount,
@@ -92,19 +92,34 @@ import {
   type PartialPaySettings,
 } from '@/lib/partial-pay';
 import StickyOrderBar from '@/components/checkout/sticky-order-bar';
+import CheckoutStepsBar from '@/components/checkout/checkout-steps-bar';
 import {
   DEFAULT_CHECKOUT_BUTTONS_SETTINGS,
   fetchCheckoutButtonsSettings,
   resolveCheckoutButtons,
   type CheckoutButtonsSettings,
 } from '@/lib/checkout-buttons-settings';
+import {
+  DEFAULT_CHECKOUT_GUEST_BANNER_SETTINGS,
+  fetchCheckoutGuestBannerSettings,
+  type CheckoutGuestBannerSettings,
+} from '@/lib/checkout-guest-banner-settings';
 import PriceDetailsSheet from '@/components/checkout/price-details-sheet';
+import VoiceAssistant from '@/components/checkout/voice-assistant';
+import UseLocationButton from '@/components/checkout/use-location-button';
+import AddressSuggestList from '@/components/checkout/address-suggest-list';
+import {
+  DEFAULT_CHECKOUT_VOICE_SETTINGS,
+  fetchCheckoutVoiceSettings,
+  type CheckoutVoiceSettings,
+} from '@/lib/checkout-voice-settings';
 import { useForceMobileRepaint } from '@/hooks/use-force-mobile-repaint';
 import { usePaymentGateway } from '@/hooks/use-payment-gateway';
 import { payWithCashfree } from '@/lib/cashfree-client';
 import { toast } from 'sonner';
 import { computeCheckoutGst } from '@/lib/gst-report';
 import { useIntlConfig } from '@/hooks/use-intl-config';
+import { getAvailableShippingMethods, formatMethodEta, type ShippingMethodId } from '@/lib/shipping-methods';
 import { isValidIntlPhone, isValidIntlPostal, estimateIntlShipping, formatEta } from '@/lib/intl-checkout';
 import { previewInrToMinor, formatMinor } from '@/lib/intl-api';
 import { setDisplayCurrency, getProviderDisplay, restoreProviderDisplay } from '@/lib/intl-pricing';
@@ -165,57 +180,69 @@ declare global {
 // overlay is mounted for ~3s only after a coupon is applied; the idle
 // shimmer/ring animations are skipped for "reduce motion" users.
 // ---------------------------------------------------------------------
+const seeded = (n: number) => {
+  const x = Math.sin(n * 9301 + 49297) * 233280;
+  return x - Math.floor(x);
+};
+
 const COUPON_CSS =
-  '@keyframes ssFall{0%{transform:translate3d(0,-30px,0) rotate(0deg);opacity:1}85%{opacity:1}100%{transform:translate3d(var(--dx),108vh,0) rotate(var(--rot));opacity:0}}' +
   '@keyframes ssPop{0%{transform:scale(.97)}40%{transform:scale(1.03)}100%{transform:scale(1)}}' +
   '@keyframes ssBadge{0%{transform:scale(.3);opacity:0}60%{transform:scale(1.3);opacity:1}100%{transform:scale(1)}}' +
   '@keyframes ssRise{0%{transform:translateY(8px);opacity:0}100%{transform:translateY(0);opacity:1}}' +
   '@keyframes ssSweep{0%{transform:translateX(-120%) skewX(-18deg)}55%,100%{transform:translateX(340%) skewX(-18deg)}}' +
   '@keyframes ssRing{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.9);opacity:0}}' +
-  '@media (prefers-reduced-motion:no-preference){.ss-sweep{animation:ssSweep 3.2s ease-in-out infinite}.ss-ring{animation:ssRing 2s ease-out infinite}}';
+  '@media (prefers-reduced-motion:no-preference){.ss-sweep{animation:ssSweep 3.2s ease-in-out infinite}.ss-ring{animation:ssRing 2s ease-out infinite}}' +
+  // ---- Applied-coupon premium ticket (animations only inside the card) ----
+  '@keyframes ctDraw{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}' +
+  '@keyframes ctPop{0%{transform:scale(.3)}70%{transform:scale(1.15)}100%{transform:scale(1)}}' +
+  '@keyframes ctRing{0%{opacity:.7;transform:scale(.6)}100%{opacity:0;transform:scale(1.5)}}' +
+  '@keyframes ctShine{from{transform:translateX(-130%) skewX(-18deg)}to{transform:translateX(450%) skewX(-18deg)}}' +
+  '@keyframes ctSpark{0%{opacity:0;transform:scale(0) rotate(0deg)}40%{opacity:1;transform:scale(1) rotate(45deg)}100%{opacity:0;transform:scale(.3) rotate(120deg)}}' +
+  '.ct-wrap{position:relative;overflow:hidden;border-radius:15px;padding:1px;background:linear-gradient(120deg,#e9cf7a,#c9971f 35%,#f6e8b0 65%,#c9971f)}' +
+  '.ct-in{position:relative;overflow:hidden;border-radius:14px;background:linear-gradient(100deg,#eefaf3 0%,#fffdf6 50%,#fcf3d6 100%)}' +
+  '.ct-badge{display:flex;align-items:center;justify-content:center;gap:6px;height:24px;background:#dcfce7;border-bottom:1px solid rgba(201,151,31,.55);color:#14532d;font-size:12px;font-weight:500;letter-spacing:.02em}' +
+  '.ct-badge b{font-family:Georgia,"Times New Roman",serif;font-weight:500;font-size:13.5px;font-variant-numeric:tabular-nums;color:#166534}' +
+  '.ct-row{display:flex;align-items:center;gap:10px;height:50px;padding:0 12px 0 10px}' +
+  '.ct-seal{flex:none;width:30px;height:30px}' +
+  '.ct-seal .bgc{fill:#15803d;transform-origin:center}' +
+  '.ct-seal .rg{fill:none;stroke:#15803d;stroke-width:1.5;opacity:0;transform-origin:center}' +
+  '.ct-seal .ol{fill:none;stroke:#DAAA2F;stroke-width:1}' +
+  '.ct-seal path{fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:18;stroke-dashoffset:0;--len:18}' +
+  '.ct-go .ct-seal .bgc{animation:ctPop .45s ease-out}' +
+  '.ct-go .ct-seal path{animation:ctDraw .35s .3s ease-out both}' +
+  '.ct-go .ct-seal .rg{animation:ctRing .9s .2s ease-out}' +
+  '.ct-mid{flex:1;min-width:0;line-height:1.2}' +
+  '.ct-code{font-size:12.5px;font-weight:500;color:#14532d;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '.ct-code span{font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:#a07a16;margin-left:5px}' +
+  '.ct-sub{font-size:11px;color:#6b6556;margin-top:2px}' +
+  '.ct-dv{flex:none;align-self:stretch;margin:7px 0;border-left:1px dashed rgba(160,122,22,.5)}' +
+  '.ct-rt{flex:none;text-align:center;min-width:58px}' +
+  '.ct-amt{font-family:Georgia,"Times New Roman",serif;font-size:25px;line-height:1;color:#166534;font-variant-numeric:tabular-nums}' +
+  '.ct-sv{font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:#a07a16;margin-top:3px}' +
+  '.ct-ft{position:relative;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:28px;padding:0 12px;border-top:1px dashed rgba(160,122,22,.5);font-size:11px}' +
+  '.ct-ft button{padding:6px 0;background:none;border:0;font-size:11px;cursor:pointer}' +
+  '.ct-view{color:hsl(var(--primary));font-weight:500}' +
+  '.ct-rm{color:#8a8372}.ct-rm:hover{color:hsl(var(--destructive))}' +
+  '.ct-nt{position:absolute;top:-6px;width:12px;height:12px;border-radius:50%;background:hsl(var(--background));border:1px solid #c9971f;box-sizing:border-box;z-index:3}' +
+  '.ct-shine{position:absolute;top:0;bottom:0;left:0;width:28%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.9),transparent);transform:translateX(-130%) skewX(-18deg);pointer-events:none;z-index:2;opacity:0}' +
+  '.ct-go .ct-shine{opacity:1;animation:ctShine .9s .25s ease-out forwards}' +
+  '.ct-spark{position:absolute;pointer-events:none;opacity:0;z-index:1;animation:ctSpark var(--du) var(--dl) ease-in-out forwards}' +
+  '@media (prefers-reduced-motion:reduce){.ct-go *{animation:none!important}}';
 
-const CONFETTI_COLORS = ['#721D32', '#DAAA2F', '#16a34a', '#e11d48', '#f59e0b', '#2563eb', '#db2777'];
-const seeded = (n: number) => {
-  const x = Math.sin(n * 9301 + 49297) * 233280;
-  return x - Math.floor(x);
-};
-const CONFETTI = Array.from({ length: 56 }, (_, i) => ({
-  x: Math.round(seeded(i + 1) * 100),
-  delay: Math.round(seeded(i + 7) * 700),
-  dur: 1900 + Math.round(seeded(i + 13) * 1100),
-  dx: Math.round((seeded(i + 19) - 0.5) * 160),
-  rot: 360 + Math.round(seeded(i + 23) * 720),
-  w: 5 + Math.round(seeded(i + 29) * 5),
-  h: 8 + Math.round(seeded(i + 31) * 8),
-  c: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-  round: i % 3 === 0,
+// Gold sparkles that twinkle INSIDE the coupon ticket only (fixed positions → no hydration mismatch).
+const SPARKS: Array<{ l: number; t: number; s: number; dl: number; du: number }> = Array.from({ length: 12 }, (_, i) => ({
+  l: 6 + Math.round(seeded(i + 41) * 88),
+  t: 4 + Math.round(seeded(i + 47) * 84),
+  s: 5 + Math.round(seeded(i + 53) * 6),
+  dl: 250 + Math.round(seeded(i + 59) * 800),
+  du: 800 + Math.round(seeded(i + 61) * 500),
 }));
 
-/** Full-screen confetti, falls from the top like a celebration; never blocks taps. */
-function CouponConfetti() {
+function CouponStar({ size, className, style }: { size: number; className?: string; style?: CSSProperties }) {
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[60] overflow-hidden">
-      {CONFETTI.map((p, i) => (
-        <span
-          key={i}
-          style={
-            {
-              position: 'absolute',
-              left: `${p.x}%`,
-              top: 0,
-              width: p.w,
-              height: p.round ? p.w : p.h,
-              background: p.c,
-              borderRadius: p.round ? '50%' : 1,
-              opacity: 0,
-              '--dx': `${p.dx}px`,
-              '--rot': `${p.rot}deg`,
-              animation: `ssFall ${p.dur}ms ${p.delay}ms cubic-bezier(.25,.6,.4,1) forwards`,
-            } as CSSProperties
-          }
-        />
-      ))}
-    </div>
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={className} style={style}>
+      <path d="M12 0c1 7 5 11 12 12-7 1-11 5-12 12-1-7-5-11-12-12 7-1 11-5 12-12z" fill="#DAAA2F" />
+    </svg>
   );
 }
 
@@ -303,6 +330,38 @@ export default function CheckoutPage() {
   const [checkoutButtons, setCheckoutButtons] = useState<CheckoutButtonsSettings>(
     DEFAULT_CHECKOUT_BUTTONS_SETTINGS
   );
+  // Admin > Settings > Checkout Voice Typing ("Speak your address" AI button).
+  const [streetFocused, setStreetFocused] = useState(false);
+  const [voiceSettings, setVoiceSettings] = useState<CheckoutVoiceSettings>(
+    DEFAULT_CHECKOUT_VOICE_SETTINGS
+  );
+  useEffect(() => {
+    let cancelled = false;
+    fetchCheckoutVoiceSettings()
+      .then((v) => {
+        if (!cancelled) setVoiceSettings(v);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // Admin > Settings > Checkout Guest Box. null until loaded, so the box never
+  // flashes the default text (or shows at all) before the setting arrives.
+  const [guestBanner, setGuestBanner] = useState<CheckoutGuestBannerSettings | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchCheckoutGuestBannerSettings()
+      .then((s) => {
+        if (!cancelled) setGuestBanner(s);
+      })
+      .catch(() => {
+        if (!cancelled) setGuestBanner(DEFAULT_CHECKOUT_GUEST_BANNER_SETTINGS);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   useEffect(() => {
     let cancelled = false;
     fetchCheckoutButtonsSettings()
@@ -348,10 +407,49 @@ export default function CheckoutPage() {
   // "Resell this product" is for resellers only — keep it tucked away so retail
   // customers aren't confused by it mid-checkout.
   const [showResellBox, setShowResellBox] = useState(false);
+  // Mobile: Order Summary starts collapsed (header still shows item count + total).
+  // Desktop (lg+) always shows the full summary.
+  const [summaryOpen, setSummaryOpen] = useState(false);
   // Mobile sticky pay bar: price-details popup + portal mount flag.
   const [priceSheetOpen, setPriceSheetOpen] = useState(false);
   const [barMounted, setBarMounted] = useState(false);
   useEffect(() => setBarMounted(true), []);
+  // Mobile: slide the sticky pay bar away while any field is focused/typed in,
+  // so it never covers the field or rides above the keyboard.
+  const [fieldFocused, setFieldFocused] = useState(false);
+  useEffect(() => {
+    const isField = (el: EventTarget | null) =>
+      el instanceof HTMLElement &&
+      (el.matches('input, textarea, select, [contenteditable="true"]') ||
+        el.getAttribute('role') === 'combobox');
+    const onIn = (e: FocusEvent) => { if (isField(e.target)) setFieldFocused(true); };
+    const onOut = () => {
+      // Wait a tick: focus may just be moving to another field.
+      setTimeout(() => { if (!isField(document.activeElement)) setFieldFocused(false); }, 80);
+    };
+    // Scrolling with a finger while a field is focused: close the keyboard
+    // (blur the field) so the sticky pay bar comes back. Only real finger
+    // drags count, so the browser's own scroll-into-view when the keyboard
+    // opens never blurs the field.
+    let startY = 0;
+    const onTouchStart = (e: TouchEvent) => { startY = e.touches[0]?.clientY ?? 0; };
+    const onTouchMove = (e: TouchEvent) => {
+      const active = document.activeElement;
+      if (!isField(active) || e.target === active) return;
+      const y = e.touches[0]?.clientY ?? startY;
+      if (Math.abs(y - startY) > 12) (active as HTMLElement).blur();
+    };
+    document.addEventListener('focusin', onIn);
+    document.addEventListener('focusout', onOut);
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true });
+    return () => {
+      document.removeEventListener('focusin', onIn);
+      document.removeEventListener('focusout', onOut);
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
   // "Choose Address" opens a dialog with a radio list of saved addresses,
   // a "+ New Address" option, and an "Edit" action for the highlighted one.
   const [showAddressPicker, setShowAddressPicker] = useState(false);
@@ -731,6 +829,10 @@ export default function CheckoutPage() {
   const [couponInput, setCouponInput] = useState('');
   const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
+  // Same collapsed-pill teaser as the cart drawer / cart page — closed by
+  // default, expands on tap to reveal the offer banner / manual entry.
+  const [couponPanelOpen, setCouponPanelOpen] = useState(false);
+
   // Coupons the admin has flagged "Show on Product Page" (Admin > Coupons)
   // — same list already shown on product pages and in the cart drawer,
   // surfaced here too so a shopper who reaches checkout without ever
@@ -742,8 +844,7 @@ export default function CheckoutPage() {
   // Collapsed by default — the coupon banner shows just the single best
   // offer (fetchCheckoutCoupons already sorts by discount_value desc),
   // and "View all coupons" expands to the full list + manual code entry.
-  // Which code the popup's single input is for: a coupon or a gift card.
-  const [offerCodeTab, setOfferCodeTab] = useState<'coupon' | 'gift'>('coupon');
+  const [showAllCoupons, setShowAllCoupons] = useState(false);
   // "View all coupons" now opens one bottom sheet with every coupon, gift card,
   // reward points and payment offer (see <Sheet open={offersOpen}> below).
   const [offersOpen, setOffersOpen] = useState(false);
@@ -786,7 +887,9 @@ export default function CheckoutPage() {
   const [giftCardError, setGiftCardError] = useState<string | null>(null);
   const [appliedGiftCard, setAppliedGiftCard] = useState<GiftCard | null>(null);
   const [giftCardDiscount, setGiftCardDiscount] = useState(0);
+  const [giftCardPanelOpen, setGiftCardPanelOpen] = useState(false);
 
+  const [shippingMethodId, setShippingMethodId] = useState<ShippingMethodId | null>(null);
   const [shippingSettings, setShippingSettings] = useState<ShippingSettings>(
     DEFAULT_SHIPPING_SETTINGS
   );
@@ -1035,11 +1138,41 @@ export default function CheckoutPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items.length]);
 
-  const indiaShipping =
+  // GA4 funnel step "Add shipping": fires ONCE per checkout visit, as soon as the
+  // shopper has filled in the delivery details (name, phone, address, city, PIN).
+  // Without this GA4's Checkout journey report shows 0 for this step.
+  const addShippingFiredRef = useRef(false);
+  useEffect(() => {
+    if (addShippingFiredRef.current || items.length === 0) return;
+    const phoneDigits = shipPhone.replace(/[^0-9]/g, '');
+    if (!firstName.trim() || phoneDigits.length < 10 || !addressLine1.trim() || !city.trim() || pincode.trim().length < 5) return;
+    addShippingFiredRef.current = true;
+    fireGtagEvent('add_shipping_info', {
+      currency: 'INR',
+      value: subtotal,
+      shipping_tier: activeShippingMethod?.label ?? 'Standard',
+      items: items.map((item) => ({
+        item_id: item.feedItemId ?? item.product.id,
+        item_group_id: item.product.id,
+        item_name: item.product.name,
+        price: item.product.price,
+        quantity: item.quantity ?? 1,
+      })),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstName, shipPhone, addressLine1, city, pincode, items.length]);
+
+  // India shipping methods (Free / Standard / Express) are managed in Admin > Settings.
+  // If the admin has every method switched off we fall back to the legacy flat-rate logic.
+  const availableShippingMethods = getAvailableShippingMethods(shippingSettings.shipping_methods, subtotal);
+  const activeShippingMethod =
+    availableShippingMethods.find((m) => m.id === shippingMethodId) ?? availableShippingMethods[0] ?? null;
+  const legacyIndiaShipping =
     shippingSettings.free_shipping_threshold > 0 &&
     subtotal >= shippingSettings.free_shipping_threshold
       ? 0
       : shippingSettings.flat_rate;
+  const indiaShipping = activeShippingMethod ? activeShippingMethod.price : legacyIndiaShipping;
   // Both a coupon and a BOGO promo can be active at once — same as the cart drawer, they're
   // subtracted independently here rather than one feeding off the other.
   const afterCouponSubtotal = Math.max(0, subtotal - couponDiscount - bogoDiscount);
@@ -1535,6 +1668,22 @@ export default function CheckoutPage() {
       country: country || 'India',
     };
 
+    // GA4 funnel step "Add payment": shopper pressed Place Order with valid details and
+    // a chosen payment method (online / cod / partial). Drop-off between this step and
+    // `purchase` = payment failures / abandoned payment pages.
+    fireGtagEvent('add_payment_info', {
+      currency: 'INR',
+      value: payableTotal,
+      payment_type: paymentMethod,
+      items: items.map((item) => ({
+        item_id: item.feedItemId ?? item.product.id,
+        item_group_id: item.product.id,
+        item_name: item.product.name,
+        price: item.product.price,
+        quantity: item.quantity ?? 1,
+      })),
+    });
+
     setPlacing(true);
 
     // Re-check the admin's gateway choice right now (the page may have been open for a while),
@@ -1657,7 +1806,9 @@ export default function CheckoutPage() {
             total_amount: payableTotal,
             status: 'pending',
             payment_method: paymentMethod,
-            shipping_address: shippingAddress,
+            shipping_address: activeShippingMethod && !isIntl
+              ? { ...shippingAddress, shipping_method: activeShippingMethod.id, shipping_method_label: activeShippingMethod.label }
+              : shippingAddress,
             customer_name: customerName,
             customer_email: customerEmail,
             customer_phone: customerPhone,
@@ -2020,39 +2171,63 @@ export default function CheckoutPage() {
   const inlineForm = !hasSavedAddressSummary && !(user && savedAddresses.length > 0);
   const phoneSheetActive = phoneFormOpen && !inlineForm;
 
-  const detailsFields = (
-    <>
-{/* Contact */}
-              <section>
+  const contactFields = (
+              <section id="checkout-step-contact">
                 <h2 className="mb-4 font-serif text-lg font-bold text-primary">
                   Contact Information
                 </h2>
+            {voiceSettings.enabled && !isIntl && (
+              <VoiceAssistant
+                language={voiceSettings.language}
+                askEmail={voiceSettings.ask_email && !user}
+                speakQuestions={voiceSettings.speak_questions}
+                handlers={{
+                  onName: (first, last) => {
+                    setFirstName(first);
+                    setLastName(last);
+                  },
+                  onPhone: (phone) => setShipPhone(phone),
+                  onEmail: (mail) => setEmail(mail),
+                  onAddress: (a) => {
+                    if (a.line1) setAddressLine1(a.line1);
+                    if (a.line2) setAddressLine2(a.line2);
+                    if (a.landmark) setLandmark(a.landmark);
+                    if (a.pincode) {
+                      // Same as typing a new PIN: let the lookup refresh City/State.
+                      cityAutoFilledRef.current = true;
+                      stateAutoFilledRef.current = true;
+                      setPincode(a.pincode);
+                    }
+                  },
+                }}
+              />
+            )}
             <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-4">
-              <div className="grid gap-1.5">
+              <div className="ff grid grid-cols-1 gap-1.5">
                 <Label htmlFor="firstName">First name *</Label>
                 <Input
                   id="firstName"
                   name="firstName"
                   autoComplete="given-name"
                   required
-                  placeholder="Aanya"
+                  placeholder=" "
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
                 />
               </div>
-              <div className="grid gap-1.5">
+              <div className="ff grid grid-cols-1 gap-1.5">
                 <Label htmlFor="lastName">Last name *</Label>
                 <Input
                   id="lastName"
                   name="lastName"
                   autoComplete="family-name"
                   required
-                  placeholder="Sharma"
+                  placeholder=" "
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                 />
               </div>
-              <div className="col-span-2 grid gap-1.5 sm:col-span-1">
+              <div className="ff col-span-2 grid grid-cols-1 gap-1.5 sm:col-span-1">
                 <Label htmlFor="email">Email *</Label>
                 <Input
                   id="email"
@@ -2060,7 +2235,7 @@ export default function CheckoutPage() {
                   type="email"
                   autoComplete="email"
                   required
-                  placeholder="aanya@example.com"
+                  placeholder=" "
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
@@ -2068,30 +2243,31 @@ export default function CheckoutPage() {
                   }}
                 />
               </div>
-              <div className="col-span-2 grid gap-1.5 sm:col-span-1">
-                <Label htmlFor="phone">Phone *</Label>
+              <div className="ff col-span-2 grid grid-cols-1 gap-1.5 sm:col-span-1">
+                <Label htmlFor="phone">10-digit mobile number *</Label>
                 <Input
                   id="phone"
                   name="phone"
                   type="tel"
                   autoComplete="tel"
                   required
-                  placeholder="+91 98765 43210"
+                  placeholder=" "
                   value={shipPhone}
                   onChange={(e) => setShipPhone(e.target.value)}
                 />
               </div>
             </div>
           </section>
+  );
 
-          {/* Shipping */}
-          <section className="mt-7">
+  const shippingFields = (
+          <section id="checkout-step-address" className={inlineForm ? '' : 'mt-7'}>
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 className="font-serif text-lg font-bold text-primary">Shipping Address</h2>
+              <h2 className="font-serif text-lg font-bold text-primary">Deliver To</h2>
             </div>
-            <div className="grid gap-4">
+            <div className="grid grid-cols-1 gap-4">
               {intl.active && (
-                <div className="grid gap-1.5">
+                <div className="grid grid-cols-1 gap-1.5">
                   <Label htmlFor="country">Country *</Label>
                   <Select
                     value={country || 'India'}
@@ -2114,35 +2290,87 @@ export default function CheckoutPage() {
                   </Select>
                 </div>
               )}
-              <div className="grid gap-1.5">
-                <Label htmlFor="address">Street address *</Label>
-                <Input
-                  id="address"
-                  name="address"
-                  autoComplete="address-line1"
-                  required
-                  placeholder="12, MG Road, Apt 304"
-                  value={addressLine1}
-                  onChange={(e) => setAddressLine1(e.target.value)}
+              {voiceSettings.location_enabled && !isIntl && (
+                <UseLocationButton
+                  onResult={(a) => {
+                    if (a.line1) setAddressLine1(a.line1);
+                    if (a.line2) setAddressLine2(a.line2);
+                    if (a.pincode) {
+                      // Same as typing a new PIN: the India Post lookup then fills City/State.
+                      cityAutoFilledRef.current = true;
+                      stateAutoFilledRef.current = true;
+                      setPincode(a.pincode);
+                    } else {
+                      if (a.city) {
+                        setCity(a.city);
+                        cityAutoFilledRef.current = true;
+                      }
+                      if (a.state && INDIAN_STATES.includes(a.state)) {
+                        setStateName(a.state);
+                        stateAutoFilledRef.current = true;
+                      }
+                    }
+                  }}
                 />
+              )}
+              <div className="ff grid grid-cols-1 gap-1.5">
+                <Label htmlFor="address">Street address *</Label>
+                <div className="relative">
+                  <Input
+                    id="address"
+                    name="address"
+                    autoComplete="address-line1"
+                    required
+                    placeholder=" "
+                    value={addressLine1}
+                    onChange={(e) => setAddressLine1(e.target.value)}
+                    onFocus={() => setStreetFocused(true)}
+                    onBlur={() => setTimeout(() => setStreetFocused(false), 150)}
+                  />
+                  {voiceSettings.suggest_enabled && !isIntl && (
+                    <AddressSuggestList
+                      query={addressLine1}
+                      active={streetFocused}
+                      onPick={(a) => {
+                        setAddressLine1(a.line1);
+                        if (a.line2) setAddressLine2(a.line2);
+                        if (a.pincode) {
+                          // Same as typing a new PIN: the India Post lookup fills City/State.
+                          cityAutoFilledRef.current = true;
+                          stateAutoFilledRef.current = true;
+                          setPincode(a.pincode);
+                        } else {
+                          if (a.city) {
+                            setCity(a.city);
+                            cityAutoFilledRef.current = true;
+                          }
+                          if (a.state && INDIAN_STATES.includes(a.state)) {
+                            setStateName(a.state);
+                            stateAutoFilledRef.current = true;
+                          }
+                        }
+                      }}
+                    />
+                  )}
+                </div>
               </div>
-              <div className="grid gap-1.5">
+              <div className="ff grid grid-cols-1 gap-1.5">
                 <Label htmlFor="address2">Apartment, suite, etc. (optional)</Label>
                 <Input
                   id="address2"
                   name="address2"
                   autoComplete="address-line2"
-                  placeholder="Bandra West"
+                  placeholder=" "
                   value={addressLine2}
                   onChange={(e) => setAddressLine2(e.target.value)}
                 />
               </div>
-              <div className="grid gap-1.5">
+              <div className="ff grid grid-cols-1 gap-1.5">
                 <Label htmlFor="landmark">Landmark (optional)</Label>
                 <Input
                   id="landmark"
                   name="landmark"
-                  placeholder="Near City Hospital / Opposite SBI Bank"
+                  placeholder=" "
                   value={landmark}
                   onChange={(e) => setLandmark(e.target.value)}
                 />
@@ -2150,14 +2378,14 @@ export default function CheckoutPage() {
                   Helps our delivery partner find your address faster.
                 </p>
               </div>
-              <div className="grid gap-1.5">
+              <div className="ff grid grid-cols-1 gap-1.5">
                 <Label htmlFor="pincode">{isIntl ? `Postal code${intlPostalOptional ? ' (optional)' : ' *'}` : 'PIN code *'}</Label>
                 <Input
                   id="pincode"
                   name="pincode"
                   autoComplete="postal-code"
                   required={!isIntl || !intlPostalOptional}
-                  placeholder={isIntl ? '' : '400050'}
+                  placeholder=" "
                   inputMode={isIntl ? 'text' : 'numeric'}
                   value={pincode}
                   className={
@@ -2199,15 +2427,15 @@ export default function CheckoutPage() {
                   </p>
                 )}
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="grid gap-1.5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="ff grid grid-cols-1 gap-1.5">
                   <Label htmlFor="city">City *</Label>
                   <Input
                     id="city"
                     name="city"
                     autoComplete="address-level2"
                     required
-                    placeholder="Mumbai"
+                    placeholder=" "
                     value={city}
                     onChange={(e) => {
                       // Shopper is typing city by hand — stop treating it as
@@ -2217,7 +2445,7 @@ export default function CheckoutPage() {
                     }}
                   />
                 </div>
-                <div className="grid gap-1.5">
+                <div className="grid grid-cols-1 gap-1.5">
                   <Label htmlFor="state">{isIntl ? `State / Province${intlStateOptional ? ' (optional)' : ' *'}` : 'State *'}</Label>
                   {isIntl ? (
                     <Input
@@ -2260,7 +2488,7 @@ export default function CheckoutPage() {
               </div>
               {/* Country sits at the top of this section when international selling is active. */}
               {!intl.active && (
-                <div className="grid gap-1.5">
+                <div className="grid grid-cols-1 gap-1.5">
                   <Label htmlFor="country">Country *</Label>
                   <Select value={country || 'India'} onValueChange={setCountry}>
                     <SelectTrigger id="country">
@@ -2274,6 +2502,12 @@ export default function CheckoutPage() {
               )}
             </div>
           </section>
+  );
+
+  const detailsFields = (
+    <>
+      {contactFields}
+      {shippingFields}
     </>
   );
 
@@ -2293,7 +2527,7 @@ export default function CheckoutPage() {
                   </>
                 ) : paymentMethod === 'cod' ? (
                   <>
-                    <Wallet className="mr-2 h-4 w-4" />
+                    <Truck className="mr-2 h-4 w-4" />
                     Place Order (COD) — {formatINR(payableTotal)}
                   </>
                 ) : paymentMethod === 'partial' && partialOption ? (
@@ -2309,6 +2543,24 @@ export default function CheckoutPage() {
                 )}
               </Button>
   ) : null;
+
+  // Mobile progress capsule: a step gets its tick only when its details are really filled.
+  const stepContactDone = (() => {
+    if (!firstName.trim() || !lastName.trim()) return false;
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return false;
+    let d = shipPhone.replace(/[^0-9]/g, '');
+    if (d.startsWith('91') && d.length === 12) d = d.slice(2);
+    if (d.startsWith('0') && d.length === 11) d = d.slice(1);
+    return isIntl ? isValidIntlPhone(shipPhone) : /^[6-9][0-9]{9}$/.test(d);
+  })();
+  const stepAddressDone =
+    !!addressLine1.trim() &&
+    (isIntl ? isValidIntlPostal(selectedIntlCountry?.postal_regex, pincode) : isValidPincode(pincode)) &&
+    !!city.trim() &&
+    (!!stateName.trim() || intlStateOptional);
+  const stepDeliveryDone =
+    stepAddressDone && (isIntl || availableShippingMethods.length === 0 || !!activeShippingMethod);
+  const stepPaymentDone = stepContactDone && stepAddressDone && stepDeliveryDone && !!paymentMethod;
 
   return (
     <>
@@ -2418,7 +2670,6 @@ export default function CheckoutPage() {
       </div>
 
       <style>{COUPON_CSS}</style>
-      {celebrate && <CouponConfetti />}
 
       {/* Savings bar — edge to edge on mobile, always visible (also after a
           coupon is applied). The amount counts up smoothly when it changes. */}
@@ -2438,47 +2689,78 @@ export default function CheckoutPage() {
         </div>
       )}
 
+      {/* Mobile progress capsule — sticky, clickable, tick only when details are filled */}
+      <CheckoutStepsBar
+        done={{
+          contact: stepContactDone,
+          address: stepAddressDone,
+          delivery: stepDeliveryDone,
+          payment: stepPaymentDone,
+        }}
+      />
+
       {/* Coupon card */}
       {appliedCoupon ? (
         <div
           style={celebrate ? { animation: 'ssPop .6s ease-out' } : undefined}
-          className={`mb-4 overflow-hidden rounded-xl border-2 transition-colors duration-500 ${
-            celebrate ? 'border-green-500 bg-green-50' : 'border-green-600/30 bg-card'
-          }`}
+          className={`ct-wrap mb-4${celebrate ? ' ct-go' : ''}`}
         >
-          {couponDiscount > 0 && (
-            <div
-              style={celebrate ? { animation: 'ssRise .5s ease-out' } : undefined}
-              className="bg-green-100 px-3 py-1.5 text-center text-xs font-bold text-green-800"
-            >
-              You saved <span className="tabular-nums">{formatINR(animatedCouponSaving)}</span>
+          <div className="ct-in">
+            {celebrate && (
+              <div aria-hidden="true">
+                {SPARKS.map((p, i) => (
+                  <CouponStar
+                    key={i}
+                    size={p.s}
+                    className="ct-spark"
+                    style={{ left: `${p.l}%`, top: `${p.t}%`, '--dl': `${p.dl}ms`, '--du': `${p.du}ms` } as CSSProperties}
+                  />
+                ))}
+              </div>
+            )}
+            <span className="ct-shine" aria-hidden="true" />
+            {couponDiscount > 0 && (
+              <div className="ct-badge">
+                <CouponStar size={10} />
+                You saved <b>{formatINR(animatedCouponSaving)}</b>
+                <CouponStar size={10} />
+              </div>
+            )}
+            <div className="ct-row">
+              <svg className="ct-seal" viewBox="0 0 30 30" aria-hidden="true">
+                <circle className="rg" cx="15" cy="15" r="13" />
+                <circle className="ol" cx="15" cy="15" r="14" />
+                <circle className="bgc" cx="15" cy="15" r="11.5" />
+                <path d="M10 15.5l3.5 3.5 6.5-7" />
+              </svg>
+              <div className="ct-mid">
+                <div className="ct-code">
+                  {appliedCoupon.code}
+                  <span>Applied</span>
+                </div>
+                <div className="ct-sub">You saved using coupon</div>
+              </div>
+              {couponDiscount > 0 && (
+                <>
+                  <div className="ct-dv" />
+                  <div className="ct-rt">
+                    <div className="ct-amt">{formatINR(animatedCouponSaving)}</div>
+                    <div className="ct-sv">Saved</div>
+                  </div>
+                </>
+              )}
             </div>
-          )}
-          <div className="flex items-center justify-between gap-3 px-3 py-3">
-            <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <span
-                className="flex h-5 w-5 items-center justify-center rounded-full bg-green-600 text-white"
-                style={celebrate ? { animation: 'ssBadge .55s ease-out' } : undefined}
-              >
-                <Check className="h-3 w-3" strokeWidth={3} />
-              </span>
-              &quot;{appliedCoupon.code}&quot; applied
-            </span>
-            <button
-              type="button"
-              onClick={handleRemoveCoupon}
-              className="shrink-0 text-xs font-semibold text-muted-foreground hover:text-destructive"
-            >
-              Remove
-            </button>
+            <div className="ct-ft">
+              <i className="ct-nt" style={{ left: -7 }} aria-hidden="true" />
+              <i className="ct-nt" style={{ right: -7 }} aria-hidden="true" />
+              <button type="button" className="ct-view" onClick={() => setOffersOpen(true)}>
+                View all coupons &amp; Offers ›
+              </button>
+              <button type="button" className="ct-rm" onClick={handleRemoveCoupon}>
+                Remove
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setOffersOpen(true)}
-            className="flex w-full items-center gap-0.5 border-t border-border/60 px-3 py-2 text-xs font-semibold text-secondary hover:underline"
-          >
-            View all coupons <ChevronRight className="h-3 w-3" />
-          </button>
         </div>
       ) : (
         <div className="mb-4 overflow-hidden rounded-xl border-2 border-dashed border-secondary/60 bg-gradient-to-br from-secondary/15 via-background to-background shadow-sm">
@@ -2535,274 +2817,159 @@ export default function CheckoutPage() {
         </div>
       )}
 
-      {/* Coupons & Offers popup — opened by the single "Coupons & Offers" tab in the
-          order summary and by every "View all coupons" link. One compact sheet:
-          code entry (coupon / gift card), available coupons, payment offer and
-          reward points. */}
+      {/* Coupons & Offers sheet — opened by every "View all coupons" link.
+          Shows coupons, payment offer, gift card, reward points (logged-in)
+          and everything already applied to this order. */}
       <Sheet open={offersOpen} onOpenChange={setOffersOpen}>
         <SheetContent
           side="bottom"
           hideClose
           onOpenAutoFocus={(e) => e.preventDefault()}
-          className="flex max-h-[85vh] flex-col gap-0 overflow-hidden rounded-t-3xl border-0 p-0 sm:mx-auto sm:max-w-md"
+          className="flex max-h-[88vh] flex-col gap-0 rounded-t-2xl p-0 sm:mx-auto sm:max-w-md"
         >
-          <div className="shrink-0 px-4 pb-3 pt-2.5">
-            <span className="mx-auto mb-2.5 block h-1 w-9 rounded-full bg-border" aria-hidden="true" />
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-                <BadgePercent className="h-5 w-5" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <SheetTitle className="font-serif text-lg font-bold leading-tight text-primary">Coupons &amp; Offers</SheetTitle>
-                <p className={`truncate text-xs ${totalSavings > 0 ? 'font-medium text-green-700' : 'text-muted-foreground'}`}>
-                  {totalSavings > 0
-                    ? `You're saving ${formatINR(totalSavings)} on this order`
-                    : 'Apply a code to save on this order'}
-                </p>
-              </div>
+          <SheetHeader className="border-b border-border/60 px-5 pb-3 pt-4 text-left">
+            <div className="flex items-center justify-between gap-3">
+              <SheetTitle className="font-serif text-lg font-bold text-primary">Coupons &amp; Offers</SheetTitle>
               <SheetClose
                 aria-label="Close"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground transition-colors hover:bg-muted/70"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground"
               >
                 <X className="h-4 w-4" />
               </SheetClose>
             </div>
             <SheetDescription className="sr-only">
-              Apply a coupon or gift card, see available coupons, payment offers and reward points for this order
+              All coupons, gift card, reward points and payment offers for this order
             </SheetDescription>
-          </div>
+          </SheetHeader>
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-4">
+          <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
             {!user && (
               <button
                 type="button"
                 onClick={() => router.push('/login?next=/checkout')}
-                className="flex w-full items-center justify-between gap-2 rounded-xl bg-secondary/15 px-3 py-2 text-left text-xs font-medium text-primary"
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-secondary/40 bg-secondary/10 px-3 py-2.5 text-left text-sm font-medium text-primary"
               >
                 <span>Log in to get more offers &amp; use reward points</span>
                 <ChevronRight className="h-4 w-4 shrink-0" />
               </button>
             )}
 
-            {/* Code entry — one field, switch between coupon and gift card */}
-            <section>
-              <div role="tablist" aria-label="Code type" className="mb-2 inline-flex rounded-full bg-muted p-0.5 text-xs font-semibold">
-                {([
-                  { id: 'coupon', label: 'Coupon code' },
-                  { id: 'gift', label: 'Gift card' },
-                ] as const).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={offerCodeTab === t.id}
-                    onClick={() => setOfferCodeTab(t.id)}
-                    className={`rounded-full px-3.5 py-1 transition-colors ${
-                      offerCodeTab === t.id ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              {offerCodeTab === 'coupon' ? (
-                appliedCoupon ? (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-green-600/30 bg-green-50 px-3 py-2.5">
-                    <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-green-800">
-                      <BadgeCheck className="h-4 w-4 shrink-0" />
-                      <span className="truncate">&quot;{appliedCoupon.code}&quot; applied</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-3">
-                      {couponDiscount > 0 && (
-                        <span className="text-xs font-semibold text-green-800">-{formatINR(couponDiscount)}</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleRemoveCoupon}
-                        className="text-xs font-semibold text-muted-foreground hover:text-destructive"
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1 rounded-xl border border-border bg-card p-1 transition-shadow focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-                    <Tag className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
-                    <input
-                      type="text"
-                      placeholder="Enter coupon code"
-                      aria-label="Coupon code"
-                      value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          if (couponInput.trim() && !applyingCoupon) handleApplyCoupon();
-                        }
-                      }}
-                      autoCapitalize="characters"
-                      autoComplete="off"
-                      className="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-muted-foreground"
-                    />
-                    <button
-                      type="button"
-                      disabled={applyingCoupon || !couponInput.trim()}
-                      onClick={handleApplyCoupon}
-                      className="flex h-9 min-w-[4.5rem] items-center justify-center rounded-lg bg-primary px-4 text-xs font-bold text-primary-foreground transition-opacity disabled:opacity-40"
-                    >
-                      {applyingCoupon ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Apply'}
-                    </button>
-                  </div>
-                )
-              ) : appliedGiftCard ? (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-green-600/30 bg-green-50 px-3 py-2.5">
-                  <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-green-800">
-                    <Gift className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{appliedGiftCard.code} applied</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-3">
-                    <span className="text-xs font-semibold text-green-800">-{formatINR(clampedGiftCardDiscount)}</span>
-                    <button
-                      type="button"
-                      onClick={handleRemoveGiftCard}
-                      className="text-xs font-semibold text-muted-foreground hover:text-destructive"
-                    >
-                      Remove
-                    </button>
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1 rounded-xl border border-border bg-card p-1 transition-shadow focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-                  <Gift className="ml-2 h-4 w-4 shrink-0 text-muted-foreground" />
-                  <input
-                    type="text"
-                    placeholder="Enter gift card code"
-                    aria-label="Gift card code"
-                    value={giftCardInput}
-                    onChange={(e) => setGiftCardInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        if (giftCardInput.trim() && !applyingGiftCard) handleApplyGiftCard();
-                      }
-                    }}
-                    autoComplete="off"
-                    className="h-9 min-w-0 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-muted-foreground"
-                  />
-                  <button
-                    type="button"
-                    disabled={applyingGiftCard || !giftCardInput.trim()}
-                    onClick={handleApplyGiftCard}
-                    className="flex h-9 min-w-[4.5rem] items-center justify-center rounded-lg bg-primary px-4 text-xs font-bold text-primary-foreground transition-opacity disabled:opacity-40"
-                  >
-                    {applyingGiftCard ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Apply'}
-                  </button>
-                </div>
-              )}
-              {offerCodeTab === 'coupon' && couponError && (
-                <p className="mt-1.5 text-xs text-destructive">{couponError}</p>
-              )}
-              {offerCodeTab === 'gift' && giftCardError && (
-                <p className="mt-1.5 text-xs text-destructive">{giftCardError}</p>
-              )}
-            </section>
-
-            {/* Available coupons — ticket style */}
-            {availableCoupons.length > 0 && (
+            {(discountBreakdown.length > 0 || (paymentMethod === 'online' && potentialOnlinePaymentDiscount > 0)) && (
               <section>
-                <h3 className="mb-2 text-xs font-semibold text-muted-foreground">Available coupons</h3>
-                <div className="flex flex-col gap-2">
+                <h3 className="mb-2 text-sm font-semibold">Applied on this order</h3>
+                <div className="flex flex-col gap-1.5 rounded-lg bg-green-50 px-3 py-2.5 text-xs">
+                  {discountBreakdown.map((d) => (
+                    <div key={d.label} className="flex items-center justify-between gap-3 font-medium text-green-800">
+                      <span className="flex items-center gap-1.5">
+                        <BadgeCheck className="h-3.5 w-3.5" /> {d.label}
+                      </span>
+                      <span>-{formatINR(d.amount)}</span>
+                    </div>
+                  ))}
+                  {paymentMethod === 'online' && potentialOnlinePaymentDiscount > 0 && (
+                    <div className="flex items-center justify-between gap-3 font-medium text-green-800">
+                      <span className="flex items-center gap-1.5">
+                        <BadgeCheck className="h-3.5 w-3.5" /> Online payment discount
+                      </span>
+                      <span>-{formatINR(potentialOnlinePaymentDiscount)}</span>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            <section>
+              <h3 className="mb-2 text-sm font-semibold">Coupons</h3>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Enter coupon code"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (couponInput.trim() && !applyingCoupon) handleApplyCoupon();
+                    }
+                  }}
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  className="h-10"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 shrink-0"
+                  disabled={applyingCoupon || !couponInput.trim()}
+                  onClick={handleApplyCoupon}
+                >
+                  {applyingCoupon ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Apply'}
+                </Button>
+              </div>
+              {couponError && <p className="mt-1.5 text-xs text-destructive">{couponError}</p>}
+              {appliedCoupon && (
+                <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5 text-sm">
+                  <span className="flex items-center gap-1.5 font-medium text-secondary-foreground">
+                    <BadgeCheck className="h-4 w-4 text-green-600" /> &quot;{appliedCoupon.code}&quot; applied
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRemoveCoupon}
+                    className="text-xs font-semibold text-muted-foreground hover:text-destructive"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              {availableCoupons.length > 0 && (
+                <div className="mt-3 flex flex-col gap-2">
                   {availableCoupons.map((c) => {
                     const isApplied = appliedCoupon?.code === c.code;
-                    const shortBy = Math.max(0, c.min_order_value - subtotal);
-                    const locked = !isApplied && shortBy > 0;
                     return (
                       <div
                         key={c.id}
-                        className={`flex overflow-hidden rounded-xl border ${
-                          isApplied ? 'border-green-600/40 bg-green-50' : 'border-border bg-card'
-                        } ${locked ? 'opacity-70' : ''}`}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-secondary/60 bg-secondary/10 px-3 py-2.5"
                       >
-                        <div
-                          className={`flex min-w-[4.25rem] shrink-0 flex-col items-center justify-center px-2 py-2 text-primary-foreground ${
-                            isApplied ? 'bg-green-600' : 'bg-primary'
-                          }`}
-                        >
-                          <span className="font-serif text-lg font-bold leading-none">
-                            {c.discount_type === 'percentage' ? `${c.discount_value}%` : formatINR(c.discount_value)}
-                          </span>
-                          <span className="mt-0.5 text-[10px] font-semibold">OFF</span>
-                        </div>
-                        <div className="flex min-w-0 flex-1 items-center justify-between gap-2 border-l border-dashed border-border/80 px-3 py-2">
-                          <div className="min-w-0">
-                            <p className="truncate font-mono text-sm font-bold tracking-wide text-primary">{c.code}</p>
-                            <p className="truncate text-[11px] text-muted-foreground">
-                              {shortBy > 0
-                                ? `Add ${formatINR(shortBy)} more to unlock`
-                                : c.min_order_value > 0
-                                  ? `On orders above ${formatINR(c.min_order_value)}`
-                                  : 'No minimum order value'}
-                            </p>
-                          </div>
-                          {isApplied ? (
-                            <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-green-700">
-                              <Check className="h-3.5 w-3.5" strokeWidth={3} /> Applied
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-sm font-bold tracking-wide text-primary">{c.code}</span>
+                            <span className="text-xs font-semibold text-secondary-foreground">
+                              {c.discount_type === 'percentage' ? `${c.discount_value}% OFF` : `${formatINR(c.discount_value)} OFF`}
                             </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleApplyFromList(c)}
-                              disabled={locked || applyingFromList === c.code}
-                              className="shrink-0 rounded-lg border border-primary px-3.5 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-primary hover:text-primary-foreground disabled:cursor-not-allowed disabled:border-border disabled:text-muted-foreground disabled:hover:bg-transparent"
-                            >
-                              {applyingFromList === c.code ? 'Applying…' : 'Apply'}
-                            </button>
-                          )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {c.min_order_value > 0 ? `On orders above ${formatINR(c.min_order_value)}` : 'No minimum order value'}
+                          </p>
                         </div>
+                        {isApplied ? (
+                          <span className="shrink-0 text-xs font-semibold text-green-700">Applied</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleApplyFromList(c)}
+                            disabled={applyingFromList === c.code}
+                            className="shrink-0 rounded-md border border-primary bg-background px-3 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-60"
+                          >
+                            {applyingFromList === c.code ? 'Applying…' : 'Apply'}
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                 </div>
-              </section>
-            )}
+              )}
+            </section>
 
-            {/* Offers applied automatically (BOGO / special offer) */}
-            {(bogoDiscount > 0 || (recoveryOffer && recoveryDiscount > 0)) && (
-              <section className="flex flex-col gap-1 rounded-xl bg-green-50 px-3 py-2 text-xs font-medium text-green-800">
-                {bogoDiscount > 0 && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="flex items-center gap-1.5"><BadgeCheck className="h-3.5 w-3.5" /> BOGO offer applied</span>
-                    <span>-{formatINR(bogoDiscount)}</span>
-                  </div>
-                )}
-                {recoveryOffer && recoveryDiscount > 0 && (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="flex items-center gap-1.5"><BadgeCheck className="h-3.5 w-3.5" /> Special offer ({recoveryOffer.code})</span>
-                    <span>-{formatINR(recoveryDiscount)}</span>
-                  </div>
-                )}
-              </section>
-            )}
-
-            {/* Payment offer */}
             {paymentDiscount.enabled && potentialOnlinePaymentDiscount > 0 && (
               <section>
-                <h3 className="mb-2 text-xs font-semibold text-muted-foreground">Payment offer</h3>
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary/20 text-primary">
-                      <Wallet className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">Save {formatINR(potentialOnlinePaymentDiscount)} on online payment</p>
-                      <p className="truncate text-[11px] text-muted-foreground">UPI, cards, net banking &amp; wallets</p>
-                    </div>
+                <h3 className="mb-2 text-sm font-semibold">Payment offers</h3>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold">Save {formatINR(potentialOnlinePaymentDiscount)} on online payment</p>
+                    <p className="text-xs text-muted-foreground">UPI, cards, net banking &amp; wallets</p>
                   </div>
                   {paymentMethod === 'online' ? (
-                    <span className="flex shrink-0 items-center gap-1 text-xs font-bold text-green-700">
-                      <Check className="h-3.5 w-3.5" strokeWidth={3} /> Applied
-                    </span>
+                    <span className="shrink-0 text-xs font-semibold text-green-700">Applied</span>
                   ) : (
                     <button
                       type="button"
@@ -2810,7 +2977,7 @@ export default function CheckoutPage() {
                         setPaymentMethod('online');
                         setOffersOpen(false);
                       }}
-                      className="shrink-0 rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+                      className="shrink-0 rounded-md border border-primary bg-background px-3 py-1.5 text-xs font-semibold text-primary"
                     >
                       Pay online
                     </button>
@@ -2819,61 +2986,86 @@ export default function CheckoutPage() {
               </section>
             )}
 
-            {/* Reward points */}
-            {user && loyaltySettings.enabled && (
-              <section className="rounded-xl border border-border bg-card px-3 py-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary/20 text-primary">
-                      <Sparkles className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold">Use reward points</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {pointsBalance <= 0
-                          ? 'No points yet. You earn points on every order.'
-                          : canRedeemPoints
-                            ? `${pointsBalance} points, worth ${formatINR(
-                                Math.round(pointsBalance * loyaltySettings.redeem_value_per_point)
-                              )}`
-                            : `${pointsBalance} points, minimum ${loyaltySettings.min_redeem_points} needed`}
-                      </p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={redeemPoints}
-                    disabled={!canRedeemPoints}
-                    onCheckedChange={handleToggleRedeemPoints}
-                  />
+            <section>
+              <h3 className="mb-2 text-sm font-semibold">Gift card</h3>
+              {appliedGiftCard ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5 text-sm">
+                  <span className="flex items-center gap-1.5 font-medium text-secondary-foreground">
+                    <Gift className="h-3.5 w-3.5" /> {appliedGiftCard.code} applied (-{formatINR(clampedGiftCardDiscount)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRemoveGiftCard}
+                    className="text-xs font-semibold text-muted-foreground hover:text-destructive"
+                  >
+                    Remove
+                  </button>
                 </div>
-                {redeemPoints && canRedeemPoints && (
-                  <div className="mt-2 flex items-center gap-2">
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex gap-2">
                     <Input
-                      type="number"
-                      min={0}
-                      max={maxRedeemablePoints}
-                      value={pointsToRedeem}
-                      onChange={(e) =>
-                        setPointsToRedeem(Math.max(0, Math.min(maxRedeemablePoints, Number(e.target.value) || 0)))
-                      }
-                      className="h-9"
+                      placeholder="Gift card code"
+                      value={giftCardInput}
+                      onChange={(e) => setGiftCardInput(e.target.value)}
+                      className="h-10"
                     />
-                    <span className="shrink-0 text-xs text-muted-foreground">= -{formatINR(loyaltyDiscount)}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-10 shrink-0"
+                      disabled={applyingGiftCard || !giftCardInput.trim()}
+                      onClick={handleApplyGiftCard}
+                    >
+                      {applyingGiftCard ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Apply'}
+                    </Button>
                   </div>
-                )}
+                  {giftCardError && <p className="text-xs text-destructive">{giftCardError}</p>}
+                </div>
+              )}
+            </section>
+
+            {user && loyaltySettings.enabled && (
+              <section>
+                <h3 className="mb-2 text-sm font-semibold">Reward points</h3>
+                <div className="rounded-lg bg-muted/40 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex items-center gap-1.5 text-sm font-medium">
+                      <Sparkles className="h-3.5 w-3.5 text-secondary" /> Use reward points
+                    </span>
+                    <Switch
+                      checked={redeemPoints}
+                      disabled={!canRedeemPoints}
+                      onCheckedChange={handleToggleRedeemPoints}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {pointsBalance <= 0
+                      ? 'You have no reward points yet. You earn points on every order.'
+                      : canRedeemPoints
+                        ? `You have ${pointsBalance} points (worth ${formatINR(
+                            Math.round(pointsBalance * loyaltySettings.redeem_value_per_point)
+                          )}).`
+                        : `You have ${pointsBalance} points — minimum ${loyaltySettings.min_redeem_points} needed to redeem.`}
+                  </p>
+                  {redeemPoints && canRedeemPoints && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={maxRedeemablePoints}
+                        value={pointsToRedeem}
+                        onChange={(e) =>
+                          setPointsToRedeem(Math.max(0, Math.min(maxRedeemablePoints, Number(e.target.value) || 0)))
+                        }
+                        className="h-9"
+                      />
+                      <span className="shrink-0 text-xs text-muted-foreground">= -{formatINR(loyaltyDiscount)}</span>
+                    </div>
+                  )}
+                </div>
               </section>
             )}
-          </div>
-
-          <div className="shrink-0 border-t border-border/60 bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
-            <SheetClose asChild>
-              <button
-                type="button"
-                className="h-11 w-full rounded-xl bg-primary text-sm font-bold text-primary-foreground transition-opacity hover:opacity-90"
-              >
-                {totalSavings > 0 ? `Done, you save ${formatINR(totalSavings)}` : 'Done'}
-              </button>
-            </SheetClose>
           </div>
         </SheetContent>
       </Sheet>
@@ -2963,48 +3155,41 @@ export default function CheckoutPage() {
         </DialogContent>
       </Dialog>
 
-      <form id="checkout-form" onSubmit={onSubmit} className="grid gap-x-8 gap-y-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:gap-y-0">
-        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 max-lg:order-1">
+      <form id="checkout-form" onSubmit={onSubmit} className="grid grid-cols-1 gap-x-8 gap-y-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:gap-y-0">
+        <div className="min-w-0 lg:col-span-2 lg:col-start-1 lg:row-start-1 max-lg:order-1">
           {/* Login status — always shown, whether the saved-address summary
               or the editable guest form is what's displayed below it. */}
-          <section
-            className={`mb-3 ${
-              user
-                ? 'flex items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 p-4'
-                : 'rounded-xl border border-primary/20 bg-primary/5 p-3.5'
-            }`}
-          >
-            {user ? (
+          {(user || guestBanner?.enabled) && (
+          user ? (
+            <section className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 p-4">
               <span className="text-sm font-medium text-green-700">
                 ✓ Logged in as {user.email}
               </span>
-            ) : (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-xs text-muted-foreground sm:text-sm">
-                  Checking out as a guest — no account needed.
-                </span>
-                <div className="grid shrink-0 grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={goToLoginFromCheckout}
-                    className="rounded-lg border border-primary bg-background px-3 py-2 text-center text-xs font-semibold text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
-                  >
-                    Have an account? Log in
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goToSignupFromCheckout}
-                    className="rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
-                  >
-                    Sign up
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
+            </section>
+          ) : (
+            <div className="mb-3 flex items-center gap-1.5 whitespace-nowrap px-0.5 text-xs text-muted-foreground sm:text-sm">
+              <span className="min-w-0 flex-1 truncate">{guestBanner?.message}</span>
+              <button
+                type="button"
+                onClick={goToLoginFromCheckout}
+                className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
+              >
+                {guestBanner?.login_button_text}
+              </button>
+              <span className="shrink-0 text-primary/30" aria-hidden="true">|</span>
+              <button
+                type="button"
+                onClick={goToSignupFromCheckout}
+                className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
+              >
+                {guestBanner?.signup_button_text}
+              </button>
+            </div>
+          )
+          )}
 
           {hasSavedAddressSummary ? (
-            <section className="rounded-lg border border-border/60 bg-card p-5">
+            <section id="checkout-step-details" className="rounded-lg border border-border/60 bg-card p-5">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <h2 className="font-serif text-lg font-bold text-primary">
                   Contact &amp; Shipping Address
@@ -3033,17 +3218,17 @@ export default function CheckoutPage() {
             </section>
           ) : (
             inlineForm ? (
-            <section
+            <div
               onInputCapture={() => {
                 if (invalidField) hideSheetError();
               }}
-              className="rounded-2xl border border-border/60 bg-card p-4 shadow-sm sm:p-5 [&_input]:h-11 [&_[role=combobox]]:h-11 [&_[aria-invalid=true]]:border-red-400 [&_[aria-invalid=true]]:ring-2 [&_[aria-invalid=true]]:ring-red-200"
+              className="grid grid-cols-1 gap-4 [&_input]:h-11 [&_[role=combobox]]:h-11 [&_[aria-invalid=true]]:border-red-400 [&_[aria-invalid=true]]:ring-2 [&_[aria-invalid=true]]:ring-red-200"
             >
               {sheetError?.visible && (
                 <div
                   role="alert"
                   style={{ top: (phoneHeaderH || 0) + 8 }}
-                  className="sticky z-30 mb-3 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700 shadow-sm"
+                  className="sticky z-30 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700 shadow-sm"
                 >
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span className="flex-1 leading-snug">{sheetError.message}</span>
@@ -3057,15 +3242,22 @@ export default function CheckoutPage() {
                   </button>
                 </div>
               )}
-              {detailsFields}
-              <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
-                <Lock className="h-3 w-3" /> Your details are used only to deliver this order.
-              </p>
-            </section>
+              {/* Card 1: Contact Information */}
+              <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-sm sm:p-5">
+                {contactFields}
+              </div>
+              {/* Card 2: Shipping Address */}
+              <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-sm sm:p-5">
+                {shippingFields}
+                <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+                  <Lock className="h-3 w-3" /> Your details are used only to deliver this order.
+                </p>
+              </div>
+            </div>
             ) : (
             <>
               {/* Delivery details card -- tap to open the bottom sheet */}
-              <section className="rounded-2xl border border-border/60 bg-card p-4 shadow-sm">
+              <section id="checkout-step-details" className="rounded-2xl border border-border/60 bg-card p-4 shadow-sm">
                 {detailsComplete ? (
                   <div className="flex items-start gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary/10 text-secondary">
@@ -3233,16 +3425,53 @@ export default function CheckoutPage() {
         </div>
 
         {/* Payment — on mobile it comes AFTER the order summary (order-3); desktop layout unchanged. */}
-        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-2 max-lg:order-3">
+        <div className="min-w-0 lg:col-span-2 lg:col-start-1 lg:row-start-2 max-lg:order-3">
+          {!isIntl && availableShippingMethods.length > 0 && (
+            <section id="checkout-step-delivery" className="mb-3 rounded-lg border border-border/60 bg-card p-3.5 sm:p-5 lg:mt-4">
+              <h2 className="mb-2.5 font-serif text-lg font-bold text-primary">Shipping Method</h2>
+              <div className="grid grid-cols-1 gap-2" role="radiogroup" aria-label="Shipping method">
+                {availableShippingMethods.map((m) => {
+                  const selected = activeShippingMethod?.id === m.id;
+                  const eta = formatMethodEta(m);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setShippingMethodId(m.id)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-md border p-3 text-left transition-colors ${
+                        selected ? 'border-primary bg-primary/5' : 'border-border/60 hover:border-primary/40'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                            selected ? 'border-primary' : 'border-muted-foreground/50'
+                          }`}
+                        >
+                          {selected && <span className="h-2 w-2 rounded-full bg-primary" />}
+                        </span>
+                        <span>
+                          <span className="block text-sm font-medium">{m.label}</span>
+                          {eta && <span className="block text-xs text-muted-foreground">Delivery in {eta} after dispatch</span>}
+                        </span>
+                      </span>
+                      <span className="text-sm font-semibold">{m.price === 0 ? 'FREE' : formatINR(m.price)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <section
+            id="checkout-step-payment"
             ref={paymentSectionRef}
             style={{ transform: 'translateZ(0)', WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden' }}
-            className="rounded-lg border border-border/60 bg-card p-3.5 sm:p-5 lg:mt-4"
+            className="rounded-2xl border border-border/60 bg-gradient-to-b from-white to-primary/[0.03] p-3.5 sm:p-5 lg:mt-4"
           >
             <h2 className="mb-0.5 font-serif text-lg font-bold text-primary">Payment</h2>
-            <p className="mb-2.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Lock className="h-3 w-3" /> Choose how you'd like to pay
-            </p>
+            <p className="mb-2.5 text-xs text-muted-foreground">Choose how you'd like to pay</p>
 
             {isIntl && selectedIntlCountry ? (
               <div className="space-y-3 text-sm">
@@ -3297,6 +3526,7 @@ export default function CheckoutPage() {
               onlineTotal={onlineTotalDisplay}
               codTotal={codTotalDisplay}
               action={payButtonNode}
+              gateway={gateway.active}
             />
             )}
 
@@ -3315,13 +3545,58 @@ export default function CheckoutPage() {
         </div>
 
         {/* Summary — on mobile shown BEFORE Payment (order-2) */}
-        <aside id="order-summary" className="lg:col-span-1 lg:col-start-3 lg:row-span-2 lg:row-start-1 max-lg:order-2">
+        <aside id="order-summary" className="min-w-0 lg:col-span-1 lg:col-start-3 lg:row-span-2 lg:row-start-1 max-lg:order-2">
           <div
             ref={orderSummaryRef}
             style={{ transform: 'translateZ(0)', WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden' }}
-            className="sticky top-24 rounded-lg border border-border/60 bg-card p-5"
+            className="sticky top-24 flex flex-col gap-3"
           >
-            <h2 className="font-serif text-lg font-bold text-primary">Order Summary</h2>
+            <div className="rounded-lg border border-border/60 bg-card p-5">
+            {/* Mobile: tappable header (item count + total always visible). Desktop: plain heading. */}
+            <button
+              type="button"
+              onClick={() => setSummaryOpen((o) => !o)}
+              aria-expanded={summaryOpen}
+              aria-controls="order-summary-body"
+              className="flex w-full items-center gap-3 text-left lg:hidden"
+            >
+              {items[0] && (
+                <span className="relative h-11 w-9 shrink-0 overflow-hidden rounded-md bg-muted">
+                  <Image
+                    src={toPublicMediaUrl(items[0].product.images[0]) || 'https://placehold.co/36x44?text=No+Image'}
+                    alt=""
+                    fill
+                    sizes="36px"
+                    className="object-cover"
+                  />
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block font-serif text-base font-bold text-primary">Order Summary</span>
+                <span className="block text-xs text-muted-foreground">
+                  {items.reduce((n, i) => n + i.quantity, 0)} item
+                  {items.reduce((n, i) => n + i.quantity, 0) === 1 ? '' : 's'}
+                  {' · '}
+                  {summaryOpen ? 'Tap to hide' : 'Tap to view'}
+                </span>
+              </span>
+              <span className="flex shrink-0 flex-col items-end leading-tight">
+                {!isIntl &&
+                  items.reduce((sum, i) => sum + (i.product.mrp && i.product.mrp > i.product.price ? i.product.mrp : i.product.price) * i.quantity, 0) > payableTotal && (
+                    <span className="text-[11px] text-muted-foreground line-through">
+                      {formatINR(
+                        items.reduce((sum, i) => sum + (i.product.mrp && i.product.mrp > i.product.price ? i.product.mrp : i.product.price) * i.quantity, 0)
+                      )}
+                    </span>
+                  )}
+                <span className={`font-serif text-lg font-bold ${isResale ? 'text-green-600' : 'text-primary'}`}>
+                  {isIntl && intlChargeEstimate ? intlChargeEstimate : formatINR(payableTotal)}
+                </span>
+              </span>
+              <ChevronDown className={`h-5 w-5 shrink-0 text-primary transition-transform ${summaryOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <h2 className="font-serif text-lg font-bold text-primary max-lg:hidden">Order Summary</h2>
+            <div id="order-summary-body" className={summaryOpen ? undefined : 'max-lg:hidden'}>
             <Separator className="my-4" />
             <ul className="flex max-h-72 flex-col gap-3 overflow-y-auto">
               {items.map((item) => {
@@ -3405,47 +3680,167 @@ export default function CheckoutPage() {
             </ul>
             <Separator className="my-4" />
 
-            {/* Coupons & Offers — a single tab. Everything (coupons, gift card,
-                reward points, payment offer) lives in the popup it opens. */}
+            {/* Coupons & offers — one card: what's applied + a row that opens the
+                full Coupons & Offers popup (coupons, payment offers, gift card). */}
             {(() => {
-              const appliedCount = discountBreakdown.length + (onlinePaymentDiscount > 0 ? 1 : 0);
-              const best = availableCoupons[0];
+              const couponOnlyDiscount = couponDiscount - recoveryDiscount;
+              const appliedCount =
+                (appliedCoupon && couponOnlyDiscount > 0 ? 1 : 0) +
+                (recoveryOffer && recoveryDiscount > 0 ? 1 : 0) +
+                (bogoDiscount > 0 ? 1 : 0) +
+                (appliedGiftCard && clampedGiftCardDiscount > 0 ? 1 : 0) +
+                (loyaltyDiscount > 0 ? 1 : 0) +
+                (onlinePaymentDiscount > 0 ? 1 : 0);
+              const chip = 'flex items-center gap-2 rounded-lg bg-green-50 px-2.5 py-2 text-xs text-green-800';
               return (
-                <button
-                  type="button"
-                  onClick={() => setOffersOpen(true)}
-                  aria-haspopup="dialog"
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                    appliedCount > 0
-                      ? 'border-green-600/30 bg-green-50 hover:bg-green-50/70'
-                      : 'border-dashed border-secondary/70 bg-secondary/10 hover:bg-secondary/15'
-                  }`}
-                >
-                  <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                      appliedCount > 0 ? 'bg-green-600 text-white' : 'bg-primary text-primary-foreground'
-                    }`}
-                  >
-                    {appliedCount > 0 ? <BadgeCheck className="h-4 w-4" /> : <Tag className="h-4 w-4" />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold leading-tight text-foreground">Coupons &amp; Offers</span>
-                    <span
-                      className={`mt-0.5 block truncate text-xs ${
-                        appliedCount > 0 ? 'font-medium text-green-700' : 'text-primary'
-                      }`}
-                    >
-                      {appliedCount > 0
-                        ? `${appliedCount} ${appliedCount === 1 ? 'offer' : 'offers'} applied, saving ${formatINR(totalSavings)}`
-                        : best
-                          ? `Save ${best.discount_type === 'percentage' ? `${best.discount_value}%` : formatINR(best.discount_value)} with "${best.code}"`
-                          : 'Apply now and save extra!'}
+                <div className="overflow-hidden rounded-xl border border-border/60">
+                  <div className="flex items-center gap-3 px-3 pb-2 pt-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-primary">
+                      <BadgePercent className="h-4 w-4" />
                     </span>
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-                </button>
+                    <span className="min-w-0 flex-1 leading-tight">
+                      <span className="block text-sm font-semibold">Coupons &amp; offers</span>
+                      <span className={`block text-xs ${appliedCount > 0 ? 'text-green-700' : 'text-primary'}`}>
+                        {appliedCount > 0
+                          ? `${appliedCount} applied, ${formatINR(totalSavings)} saved`
+                          : 'Apply now and save extra!'}
+                      </span>
+                    </span>
+                  </div>
+
+                  {appliedCount > 0 && (
+                    <div className="flex flex-col gap-1.5 px-3 pb-3">
+                      {appliedCoupon && couponOnlyDiscount > 0 && (
+                        <div className={chip}>
+                          <Tag className="h-4 w-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">
+                            <span className="font-semibold tracking-wide">{appliedCoupon.code}</span>
+                            <span className="text-green-700"> · {formatINR(couponOnlyDiscount)} off</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleRemoveCoupon}
+                            aria-label="Remove coupon"
+                            className="shrink-0 text-green-800/70 hover:text-destructive"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+                      {recoveryOffer && recoveryDiscount > 0 && (
+                        <div className={chip}>
+                          <Sparkles className="h-4 w-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">
+                            Special offer <span className="text-green-700">· {formatINR(recoveryDiscount)} off</span>
+                          </span>
+                        </div>
+                      )}
+                      {bogoDiscount > 0 && (
+                        <div className={chip}>
+                          <BadgeCheck className="h-4 w-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">
+                            BOGO offer <span className="text-green-700">· {formatINR(bogoDiscount)} off</span>
+                          </span>
+                        </div>
+                      )}
+                      {appliedGiftCard && clampedGiftCardDiscount > 0 && (
+                        <div className={chip}>
+                          <Gift className="h-4 w-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">
+                            <span className="font-semibold tracking-wide">{appliedGiftCard.code}</span>
+                            <span className="text-green-700"> · {formatINR(clampedGiftCardDiscount)} off</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleRemoveGiftCard}
+                            aria-label="Remove gift card"
+                            className="shrink-0 text-green-800/70 hover:text-destructive"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+                      {loyaltyDiscount > 0 && (
+                        <div className={chip}>
+                          <Sparkles className="h-4 w-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">
+                            Reward points <span className="text-green-700">· {formatINR(loyaltyDiscount)} off</span>
+                          </span>
+                        </div>
+                      )}
+                      {onlinePaymentDiscount > 0 && (
+                        <div className={chip}>
+                          <CreditCard className="h-4 w-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">
+                            Online payment <span className="text-green-700">· {formatINR(onlinePaymentDiscount)} off</span>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {couponError && <p className="px-3 pb-2 text-xs text-destructive">{couponError}</p>}
+
+                  <button
+                    type="button"
+                    onClick={() => setOffersOpen(true)}
+                    className="flex w-full items-center justify-between gap-2 border-t border-border/60 px-3 py-2.5 text-left"
+                  >
+                    <span className="leading-tight">
+                      <span className="block text-sm font-semibold text-primary">View all coupons and offers</span>
+                      <span className="block text-[11px] text-muted-foreground">Coupons, gift card, payment offers</span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-primary" />
+                  </button>
+                </div>
               );
             })()}
+
+            {/* Loyalty points redeem */}
+            {loyaltySettings.enabled && pointsBalance > 0 && (
+              <>
+                <Separator className="my-4" />
+                <div className="rounded-md bg-muted/40 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex items-center gap-1.5 text-sm font-medium">
+                      <Sparkles className="h-3.5 w-3.5 text-secondary" />
+                      Use reward points
+                    </span>
+                    <Switch
+                      checked={redeemPoints}
+                      disabled={!canRedeemPoints}
+                      onCheckedChange={handleToggleRedeemPoints}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {canRedeemPoints
+                      ? `You have ${pointsBalance} points (worth ${formatINR(
+                          Math.round(pointsBalance * loyaltySettings.redeem_value_per_point)
+                        )}).`
+                      : `You have ${pointsBalance} points — minimum ${loyaltySettings.min_redeem_points} needed to redeem.`}
+                  </p>
+                  {redeemPoints && canRedeemPoints && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={maxRedeemablePoints}
+                        value={pointsToRedeem}
+                        onChange={(e) =>
+                          setPointsToRedeem(
+                            Math.max(0, Math.min(maxRedeemablePoints, Number(e.target.value) || 0))
+                          )
+                        }
+                        className="h-9"
+                      />
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        = -{formatINR(loyaltyDiscount)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
 
             <Separator className="my-4" />
             <div className="flex flex-col gap-2 text-sm">
@@ -3490,7 +3885,15 @@ export default function CheckoutPage() {
                 </div>
               )}
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Shipping</span>
+                <span className="text-muted-foreground">
+                  Shipping
+                  {!isIntl && activeShippingMethod ? (
+                    <span className="block text-xs">
+                      {activeShippingMethod.label}
+                      {formatMethodEta(activeShippingMethod) ? ` · ${formatMethodEta(activeShippingMethod)} after dispatch` : ''}
+                    </span>
+                  ) : null}
+                </span>
                 <span>{shipping === 0 ? 'FREE' : formatINR(shipping)}</span>
               </div>
               <div className="flex justify-between">
@@ -3501,8 +3904,44 @@ export default function CheckoutPage() {
               </div>
             </div>
 
+            {deliveryEstimate?.serviceable && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                📦 Estimated delivery in {TOTAL_DELIVERY_LABEL}
+                {deliveryEstimate.city ? ` to ${deliveryEstimate.city}, ${deliveryEstimate.state}` : ''}, dispatched from our Naihati, West Bengal facility.
+              </p>
+            )}
+            <Separator className="my-4" />
+            {paymentMethod === 'partial' && partialOption && (
+              <div className="mb-3 space-y-1 rounded-lg border border-border/60 bg-muted/30 p-3 text-sm">
+                <div className="flex items-center justify-between font-semibold text-primary">
+                  <span>Pay now (advance {partialOption.percent}%)</span>
+                  <span>{formatINR(partialOption.advance)}</span>
+                </div>
+                <div className="flex items-center justify-between text-muted-foreground">
+                  <span>Pay on delivery</span>
+                  <span>{formatINR(partialOption.balance)}</span>
+                </div>
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <span className="font-serif text-base font-semibold">Total</span>
+              <span
+                className={`font-serif text-xl font-bold ${isResale ? 'text-green-600' : 'text-primary'}`}
+              >
+                {formatINR(payableTotal)}
+              </span>
+            </div>
+            {isIntl && intlChargeEstimate && selectedIntlCountry && (
+              <p className="mt-1 text-right text-xs text-muted-foreground">
+                You will be charged in {selectedIntlCountry.currency}: about {intlChargeEstimate}. The exact amount is
+                confirmed on the next step.
+              </p>
+            )}
+            </div>
+            </div>
+
             {bumpSettings.enabled && bumpProduct && !bumpInCart && (
-              <div className="mt-4 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3">
+              <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3">
                 <p className="text-sm font-semibold text-primary">{bumpSettings.headline}</p>
                 <label className="mt-2 flex cursor-pointer items-start gap-3">
                   <Checkbox
@@ -3541,13 +3980,13 @@ export default function CheckoutPage() {
               <button
                 type="button"
                 onClick={() => setShowResellBox(true)}
-                className="mt-4 text-xs text-muted-foreground underline underline-offset-2 hover:text-primary"
+                className="self-start text-xs text-muted-foreground underline underline-offset-2 hover:text-primary"
               >
                 Are you a reseller?
               </button>
             )}
             {!isIntl && (isResale || showResellBox) && (
-            <div className="mt-4 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3">
+            <div className="rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3">
               <label className="flex cursor-pointer items-start gap-3">
                 <Checkbox
                   className="mt-1"
@@ -3660,44 +4099,11 @@ export default function CheckoutPage() {
               </AlertDialogContent>
             </AlertDialog>
 
-            {deliveryEstimate?.serviceable && (
-              <p className="mt-3 text-xs text-muted-foreground">
-                📦 Estimated delivery in {TOTAL_DELIVERY_LABEL}
-                {deliveryEstimate.city ? ` to ${deliveryEstimate.city}, ${deliveryEstimate.state}` : ''}, dispatched from our Naihati, West Bengal facility.
-              </p>
-            )}
-            <Separator className="my-4" />
-            {paymentMethod === 'partial' && partialOption && (
-              <div className="mb-3 space-y-1 rounded-lg border border-border/60 bg-muted/30 p-3 text-sm">
-                <div className="flex items-center justify-between font-semibold text-primary">
-                  <span>Pay now (advance {partialOption.percent}%)</span>
-                  <span>{formatINR(partialOption.advance)}</span>
-                </div>
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>Pay on delivery</span>
-                  <span>{formatINR(partialOption.balance)}</span>
-                </div>
-              </div>
-            )}
-            <div className="flex items-center justify-between">
-              <span className="font-serif text-base font-semibold">Total</span>
-              <span
-                className={`font-serif text-xl font-bold ${isResale ? 'text-green-600' : 'text-primary'}`}
-              >
-                {formatINR(payableTotal)}
-              </span>
-            </div>
-            {isIntl && intlChargeEstimate && selectedIntlCountry && (
-              <p className="mt-1 text-right text-xs text-muted-foreground">
-                You will be charged in {selectedIntlCountry.currency}: about {intlChargeEstimate}. The exact amount is
-                confirmed on the next step.
-              </p>
-            )}
             <Button
               type="submit"
               size="lg"
               disabled={placing || intlBlocked || resalePriceTooLow || (isResale && resaleSellingPriceNum <= 0)}
-              className="mt-5 w-full bg-primary max-lg:hidden"
+              className="w-full bg-primary max-lg:hidden"
             >
               {placing ? (
                 <>
@@ -3725,7 +4131,7 @@ export default function CheckoutPage() {
                 Rendered in a portal on <body> so no parent (transform/overflow)
                 can break position:fixed; it still submits the form via form="". */}
             {barMounted && !phoneSheetActive && (checkoutButtons.sticky_button_enabled || checkoutButtons.sticky_price_bar_enabled) && createPortal(
-            <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border/60 bg-card shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:hidden">
+            <div className={`fixed inset-x-0 bottom-0 z-40 border-t border-border/60 bg-card shadow-[0_-4px_16px_rgba(0,0,0,0.08)] transition-transform duration-300 ease-out lg:hidden ${fieldFocused ? 'pointer-events-none translate-y-full' : 'translate-y-0'}`} aria-hidden={fieldFocused}>
               {checkoutButtons.sticky_price_bar_enabled && totalSavings > 0 && (
                 <button
                   type="button"
@@ -3736,7 +4142,7 @@ export default function CheckoutPage() {
                   <ChevronDown className="h-3.5 w-3.5 rotate-180" />
                 </button>
               )}
-              <div className="flex items-center gap-3 px-4 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-1.5">
+              <div className="flex items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 min-[360px]:gap-3 min-[360px]:px-4">
               {checkoutButtons.sticky_price_bar_enabled && (
               <div className="shrink-0">
                 <p className="font-serif text-xl font-bold leading-tight text-primary">
@@ -3747,7 +4153,7 @@ export default function CheckoutPage() {
                   onClick={() => setPriceSheetOpen(true)}
                   className="text-[11px] font-semibold uppercase tracking-wide text-secondary"
                 >
-                  View price details
+                  <span className="max-[359px]:hidden">View </span>price details
                 </button>
               </div>
               )}
@@ -3757,7 +4163,7 @@ export default function CheckoutPage() {
                 form="checkout-form"
                 size="lg"
                 disabled={placing || intlBlocked || resalePriceTooLow || (isResale && resaleSellingPriceNum <= 0)}
-                className="h-12 min-w-0 flex-1 bg-primary text-base"
+                className="h-12 min-w-0 flex-1 overflow-hidden whitespace-nowrap bg-primary px-2 text-[13px] min-[360px]:px-4 min-[360px]:text-base [&>svg]:shrink-0"
               >
 {placing ? (
                 <>
