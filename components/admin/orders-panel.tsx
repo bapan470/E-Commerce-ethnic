@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import { useAdminFocus } from './use-admin-focus';
 import OrderTracking from '@/components/order/order-tracking';
 import OrderStatusHistory from '@/components/admin/order-status-history';
+import { OrderProfitControl } from '@/components/admin/order-profit-ui';
 
 // Per-status left-border accent so an order's state is readable at a glance
 // while scanning the table, without having to read the dropdown text.
@@ -79,6 +80,8 @@ type Order = {
   subtotal?: number | null;
   shipping_charge?: number | null;
   gst_amount?: number | null;
+  // Admin-only cost price of the order (see lib/order-profit.ts)
+  cost_price?: number | null;
   coupon_code?: string | null;
   coupon_discount?: number | null;
   gift_card_code?: string | null;
@@ -1788,6 +1791,7 @@ function OrderRow({
                     : ''}
                 </div>
               )}
+              <OrderProfitControl order={order as any} onSaved={onReload} />
             </div>
           </div>
         </td>
