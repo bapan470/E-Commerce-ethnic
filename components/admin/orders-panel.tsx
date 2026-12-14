@@ -28,6 +28,8 @@ import { useAdminFocus } from './use-admin-focus';
 import OrderTracking from '@/components/order/order-tracking';
 import OrderStatusHistory from '@/components/admin/order-status-history';
 import { OrderProfitControl } from '@/components/admin/order-profit-ui';
+import { OrderDateTimeline, SupplierOrderControl, SupplierQueue } from '@/components/admin/supplier-order-ui';
+import type { SupplierOrder } from '@/lib/supplier-order';
 
 // Per-status left-border accent so an order's state is readable at a glance
 // while scanning the table, without having to read the dropdown text.
@@ -82,6 +84,8 @@ type Order = {
   gst_amount?: number | null;
   // Admin-only cost price of the order (see lib/order-profit.ts)
   cost_price?: number | null;
+  // Admin-only: ordered from supplier (WhatsApp / Meesho)
+  supplier_order?: SupplierOrder | null;
   coupon_code?: string | null;
   coupon_discount?: number | null;
   gift_card_code?: string | null;
@@ -654,6 +658,7 @@ export default function OrdersPanel() {
 
   return (
     <div className="grid gap-6">
+      <SupplierQueue orders={orders as any} onOpen={(id) => setSearchQuery(id)} />
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <div className="rounded-lg border border-border/60 bg-card p-3 sm:p-4">
           <p className="text-xs text-muted-foreground">Total Orders</p>
@@ -1791,12 +1796,16 @@ function OrderRow({
                     : ''}
                 </div>
               )}
-              <OrderProfitControl order={order as any} onSaved={onReload} />
+              <SupplierOrderControl
+                order={order as any}
+                onSaved={onReload}
+                shippedFallback={<OrderProfitControl order={order as any} onSaved={onReload} />}
+              />
             </div>
           </div>
         </td>
         <td className="px-4 py-3 align-top text-sm">
-          <div>{order.created_at ? new Date(order.created_at).toLocaleString() : ''}</div>
+          <OrderDateTimeline order={order as any} />
           <SourceChip attribution={order.attribution} />
         </td>
         <td className="px-4 py-3 align-top text-sm font-medium">
