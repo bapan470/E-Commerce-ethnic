@@ -27,7 +27,6 @@ import { toast } from 'sonner';
 import { useAdminFocus } from './use-admin-focus';
 import OrderTracking from '@/components/order/order-tracking';
 import OrderStatusHistory from '@/components/admin/order-status-history';
-import { OrderProfitControl } from '@/components/admin/order-profit-ui';
 import { OrderDateTimeline, SupplierOrderControl, SupplierQueue } from '@/components/admin/supplier-order-ui';
 import type { SupplierOrder } from '@/lib/supplier-order';
 
@@ -1799,7 +1798,6 @@ function OrderRow({
               <SupplierOrderControl
                 order={order as any}
                 onSaved={onReload}
-                shippedFallback={<OrderProfitControl order={order as any} onSaved={onReload} />}
               />
             </div>
           </div>
