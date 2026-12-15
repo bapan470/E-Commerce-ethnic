@@ -3,9 +3,8 @@
 // Uses the same NVIDIA NIM vision-language model as the admin generate-listing route.
 
 import { buildSlug } from '@/lib/slug-utils';
+import { fetchImageAsDataUri, makeDeadline, runNvidiaVision } from './nvidia-vision';
 
-const MODEL = 'meta/llama-3.2-11b-vision-instruct';
-const NIM_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
 
 export interface VendorAIInput {
   name: string;
@@ -154,29 +153,15 @@ export async function generateVendorListing(input: VendorAIInput): Promise<Vendo
     return null;
   }
 
-  // Fetch and convert the first image to base64 for vision analysis.
-  // A 10s timeout (matching app/api/admin/generate-listing/route.ts) stops a
-  // slow/hanging storage fetch from eating into the 60s function budget and
-  // starving the NIM call below of the time it needs (20-55s on the free tier).
+  // One shared deadline (route maxDuration is 60s; ~10s is left for the DB
+  // update + vendor email that run after this). Photo is shrunk first.
+  const deadline = makeDeadline(48_000);
   let imageDataUri: string | null = null;
   if (input.images[0]) {
-    const imgController = new AbortController();
-    const imgTimeout = setTimeout(() => imgController.abort(), 10_000);
-    try {
-      const imgRes = await fetch(input.images[0], { signal: imgController.signal });
-      if (imgRes.ok) {
-        const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-        const buffer = await imgRes.arrayBuffer();
-        const base64 = Buffer.from(buffer).toString('base64');
-        imageDataUri = `data:${contentType};base64,${base64}`;
-      } else {
-        console.error('[vendor-ai-listing] image fetch not ok:', imgRes.status, input.images[0]);
-      }
-    } catch (err) {
-      console.error('[vendor-ai-listing] image fetch failed/timed out, proceeding text-only:', err);
-    } finally {
-      clearTimeout(imgTimeout);
-    }
+    imageDataUri = await fetchImageAsDataUri(input.images[0]).catch((err) => {
+      console.error('[vendor-ai-listing] image fetch failed, proceeding text-only:', err);
+      return null;
+    });
   }
 
   const promptText = buildVendorPrompt({
@@ -186,90 +171,20 @@ export async function generateVendorListing(input: VendorAIInput): Promise<Vendo
     hasImage: !!imageDataUri,
   });
 
-  const userContent: unknown = imageDataUri
-    ? [
-        { type: 'text', text: promptText },
-        { type: 'image_url', image_url: { url: imageDataUri } },
-      ]
-    : promptText;
-
-  // The calling route (/api/vendor/ai-process/[id]) declares
-  // `export const maxDuration = 60`, and this app is hosted on Vercel
-  // (not Netlify — an earlier version of this comment assumed Netlify's
-  // 10s hard limit, which doesn't apply here and was never correct for
-  // this deployment). The NVIDIA vision-language model routinely takes
-  // 20-55s to respond on the free tier — see app/api/admin/generate-listing/
-  // route.ts, which already uses a 55s timeout for this exact model/call
-  // and works reliably. An 8s timeout was aborting almost every request,
-  // which is why vendor products were going live with empty AI fields
-  // (name/fabric/category from the vendor's own submission, but no
-  // description/origin/occasion/highlights — those only ever come from
-  // this call). 50s leaves ~10s of headroom within the 60s function
-  // budget for the DB update + vendor email that follow.
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 50_000);
-
-  let res: Response;
-  try {
-    res = await fetch(NIM_ENDPOINT, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [{ role: 'user', content: userContent }],
-        temperature: 0.4,
-        max_tokens: 1024,
-        response_format: { type: 'json_object' },
-      }),
-    });
-  } catch (err) {
-    // Network error, abort/timeout, DNS failure, etc. Never let this
-    // throw out of the function — caller falls back to publishing the
-    // product with the vendor's basic fields instead of AI-generated ones.
-    console.error('[vendor-ai-listing] NIM fetch failed:', err);
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    console.error('[vendor-ai-listing] NIM API error:', res.status, errText);
+  const result = await runNvidiaVision<VendorAIListing>({
+    apiKey,
+    prompt: promptText,
+    imageDataUri,
+    maxTokens: 2500,
+    temperature: 0.4,
+    deadline,
+    accept: (p) => !!p && typeof p.name === 'string' && typeof p.description === 'string',
+  });
+  if (!result.ok) {
+    console.error('[vendor-ai-listing] AI failed:', result.message, result.tried);
     return null;
   }
-
-  let data: any;
-  try {
-    data = await res.json();
-  } catch (err) {
-    console.error('[vendor-ai-listing] failed to parse NIM response as JSON:', err);
-    return null;
-  }
-  const text: string = data?.choices?.[0]?.message?.content ?? '';
-  const cleaned = text.replace(/^```(json)?/i, '').replace(/```$/, '').trim();
-
-  let parsed: VendorAIListing | undefined;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const match = cleaned.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        parsed = JSON.parse(match[0]);
-      } catch {
-        /* fall through */
-      }
-    }
-  }
-
-  if (!parsed) {
-    console.error('[vendor-ai-listing] non-JSON model response:', text.slice(0, 300));
-    return null;
-  }
+  const parsed = result.data;
 
   // Safety net: the prompt asks for exactly one base colour, but a vision
   // model won't always follow that perfectly. `colors` here represents this

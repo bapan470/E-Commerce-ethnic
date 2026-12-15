@@ -2,33 +2,15 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { verifyAdminToken, ADMIN_SESSION_COOKIE } from '@/lib/admin-auth';
 import { COLOR_PRESETS } from '@/lib/color-presets';
+import { fetchImageAsDataUri, makeDeadline, runNvidiaVision } from '@/lib/nvidia-vision';
 
 // Same free-tier NVIDIA NIM vision model already used by /api/admin/generate-listing
 // (see that route for why the 11B model + 60s duration are used on Hobby plan).
 export const maxDuration = 60;
 
-const MODEL = 'meta/llama-3.2-11b-vision-instruct';
-const NIM_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
-
 interface DetectedColor {
   color: string;
   colorHex: string;
-}
-
-/** Fetches an image and returns it as a base64 data: URI for NIM's image_url input. */
-async function fetchImageAsDataUri(imageUrl: string) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
-  let res: Response;
-  try {
-    res = await fetch(imageUrl, { signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-  }
-  if (!res.ok) return null;
-  const mimeType = res.headers.get('content-type') || 'image/jpeg';
-  const buffer = Buffer.from(await res.arrayBuffer());
-  return `data:${mimeType};base64,${buffer.toString('base64')}`;
 }
 
 function buildPrompt(existingColors: string[]) {
@@ -77,76 +59,28 @@ export async function POST(req: Request) {
   }
 
   try {
+    const deadline = makeDeadline(55_000);
     const imageDataUri = await fetchImageAsDataUri(imageUrl).catch(() => null);
     if (!imageDataUri) {
       return NextResponse.json({ error: 'Could not read that image. Try a different photo.' }, { status: 400 });
     }
 
-    const userContent = [
-      { type: 'text', text: buildPrompt(existingColors) },
-      { type: 'image_url', image_url: { url: imageDataUri } },
-    ];
-
-    const nimController = new AbortController();
-    const nimTimeout = setTimeout(() => nimController.abort(), 55_000);
-
-    let res: Response;
-    try {
-      res = await fetch(NIM_ENDPOINT, {
-        method: 'POST',
-        signal: nimController.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [{ role: 'user', content: userContent }],
-          temperature: 0.2,
-          max_tokens: 200,
-          response_format: { type: 'json_object' },
-        }),
-      });
-    } finally {
-      clearTimeout(nimTimeout);
-    }
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      console.error('[detect-variant-color] NVIDIA NIM API error:', res.status, errText);
-      const rateLimited = res.status === 429;
+    const result = await runNvidiaVision<DetectedColor>({
+      apiKey,
+      prompt: buildPrompt(existingColors),
+      imageDataUri,
+      maxTokens: 400,
+      temperature: 0.2,
+      deadline,
+      accept: (p) => !!p && typeof p.color === 'string' && p.color.trim() !== '',
+    });
+    if (!result.ok) {
       return NextResponse.json(
-        {
-          error: rateLimited
-            ? 'AI is rate-limited right now (free tier). Wait a minute and try again.'
-            : 'Colour detection failed. Please try again.',
-        },
-        { status: 502 }
+        { error: result.message, details: result.tried },
+        { status: result.kind === 'rate_limited' ? 429 : 502 }
       );
     }
-
-    const data = await res.json();
-    const text: string = data?.choices?.[0]?.message?.content ?? '';
-    const cleaned = text.replace(/^```(json)?/i, '').replace(/```$/, '').trim();
-
-    let parsed: DetectedColor | undefined;
-    try {
-      parsed = JSON.parse(cleaned);
-    } catch {
-      const match = cleaned.match(/\{[\s\S]*\}/);
-      if (match) {
-        try {
-          parsed = JSON.parse(match[0]);
-        } catch {
-          parsed = undefined;
-        }
-      }
-    }
-
-    if (!parsed || !parsed.color) {
-      console.error('[detect-variant-color] Non-JSON model response:', text.slice(0, 500));
-      return NextResponse.json({ error: 'AI returned an unexpected response. Please try again.' }, { status: 502 });
-    }
+    const parsed = result.data;
 
     // Guard against a malformed/missing hex from the model — fall back to a
     // neutral grey so the colour-swatch input never breaks, the admin can

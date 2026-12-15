@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { verifyAdminToken, ADMIN_SESSION_COOKIE } from '@/lib/admin-auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
+import { fetchImageAsDataUri, makeDeadline, runNvidiaVision } from '@/lib/nvidia-vision';
 
 // Vercel kills serverless functions after 10s by default (Hobby plan).
 // The NVIDIA vision model + image fetch routinely takes longer than that on
@@ -11,17 +12,8 @@ import { getSupabaseAdmin } from '@/lib/supabase-admin';
 // on Hobby; Pro/Enterprise can go higher).
 export const maxDuration = 60;
 
-// Free-tier NVIDIA NIM vision-language model (build.nvidia.com).
-// Get a free API key (nvapi-...) at https://build.nvidia.com — no credit card,
-// ~1,000 free inference credits on signup. Swap this string for any other
-// vision-capable model in the NIM catalog if you want to try alternatives.
-//
-// Using the 11B model instead of 90B: the 90B model was regularly taking
-// 55s+ on the free tier, which blows past Vercel Hobby's 60s hard timeout
-// ceiling. 11B is noticeably faster while still handling this task
-// (extracting fabric/color/pattern details from a product photo) well.
-const MODEL = 'meta/llama-3.2-11b-vision-instruct';
-const NIM_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
+// AI model calls (model list, fallback, time budget, photo shrinking) live in
+// lib/nvidia-vision.ts. Set NVIDIA_VISION_MODEL in Vercel to put a new model first.
 
 interface GeneratedHighlights {
   border: string;
@@ -201,22 +193,6 @@ async function ensureUniqueAdminTitle(
   }
 }
 
-/** Fetches a product image and returns it as a base64 data: URI for NIM's image_url input. */
-async function fetchImageAsDataUri(imageUrl: string) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
-  let res: Response;
-  try {
-    res = await fetch(imageUrl, { signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-  }
-  if (!res.ok) return null;
-  const mimeType = res.headers.get('content-type') || 'image/jpeg';
-  const buffer = Buffer.from(await res.arrayBuffer());
-  return `data:${mimeType};base64,${buffer.toString('base64')}`;
-}
-
 export async function POST(req: Request) {
   const cookie = cookies().get(ADMIN_SESSION_COOKIE)?.value ?? null;
   const verified = await verifyAdminToken(cookie);
@@ -260,97 +236,41 @@ export async function POST(req: Request) {
   }
 
   try {
+    // One shared deadline for photo fetch + AI, so we always answer before
+    // Vercel's 60s limit (otherwise Vercel sends a non-JSON 504 page).
+    const deadline = makeDeadline(55_000);
+
     let imageDataUri: string | null = null;
     if (imageUrl) {
-      imageDataUri = await fetchImageAsDataUri(imageUrl).catch(() => null);
-    }
-
-    const promptText = buildPrompt({ ...input, hasImage: !!imageDataUri });
-
-    // NIM follows the OpenAI chat-completions format: content is either a
-    // plain string, or an array of {type:"text"} / {type:"image_url"} parts
-    // when an image is attached.
-    const userContent: any = imageDataUri
-      ? [
-          { type: 'text', text: promptText },
-          { type: 'image_url', image_url: { url: imageDataUri } },
-        ]
-      : promptText;
-
-    const nimController = new AbortController();
-    const nimTimeout = setTimeout(() => nimController.abort(), 55_000);
-
-    let res: Response;
-    try {
-      res = await fetch(NIM_ENDPOINT, {
-        method: 'POST',
-        signal: nimController.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [{ role: 'user', content: userContent }],
-          temperature: 0.4,
-          max_tokens: 1024,
-          // The 90B model handled the full nested json_schema mode fine, but
-          // the faster 11B model doesn't reliably honor it and would reply
-          // with markdown prose instead of JSON. json_object is a simpler,
-          // more widely-supported mode — exact field names/types come from
-          // the strict instructions in the prompt itself instead.
-          response_format: { type: 'json_object' },
-        }),
+      imageDataUri = await fetchImageAsDataUri(imageUrl).catch((err) => {
+        console.error('[generate-listing] photo fetch failed, continuing text-only:', err);
+        return null;
       });
-    } finally {
-      clearTimeout(nimTimeout);
     }
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      console.error('[generate-listing] NVIDIA NIM API error:', res.status, errText);
-      const rateLimited = res.status === 429;
+    const result = await runNvidiaVision<GeneratedListing>({
+      apiKey,
+      prompt: buildPrompt({ ...input, hasImage: !!imageDataUri }),
+      imageDataUri,
+      maxTokens: 2500,
+      temperature: 0.4,
+      deadline,
+      accept: (p) => !!p && typeof p.name === 'string' && p.name.trim() !== '' && typeof p.description === 'string',
+    });
+
+    if (!result.ok) {
+      const status = result.kind === 'rate_limited' ? 429 : 502;
       return NextResponse.json(
         {
-          error: rateLimited
-            ? 'AI is rate-limited right now (free tier). Wait a minute and try again.'
-            : 'AI generation failed. Please try again.',
+          error: result.message,
+          // Which model failed and why -- shown in Vercel logs / network tab.
+          details: result.tried,
         },
-        { status: 502 }
+        { status }
       );
     }
 
-    const data = await res.json();
-    const text: string = data?.choices?.[0]?.message?.content ?? '';
-    const cleaned = text.replace(/^```(json)?/i, '').replace(/```$/, '').trim();
-
-    let parsed: GeneratedListing | undefined;
-    try {
-      parsed = JSON.parse(cleaned);
-    } catch {
-      // Smaller/faster vision models (e.g. 11B) don't always honor
-      // response_format and sometimes reply in markdown/prose with the JSON
-      // object embedded inside (or not at all). Try to salvage a JSON object
-      // from anywhere in the text before giving up.
-      const match = cleaned.match(/\{[\s\S]*\}/);
-      if (match) {
-        try {
-          parsed = JSON.parse(match[0]);
-        } catch {
-          parsed = undefined;
-        }
-      }
-    }
-
-    if (!parsed) {
-      // Log the raw model output so we can see exactly what came back
-      // (e.g. a markdown-formatted refusal) instead of just "not valid JSON".
-      console.error('[generate-listing] Non-JSON model response:', text.slice(0, 500));
-      return NextResponse.json(
-        { error: 'AI returned an unexpected response format. Please try again.' },
-        { status: 502 }
-      );
-    }
+    const parsed = result.data;
 
     // Safety net: the prompt asks for exactly one base colour, but a vision
     // model won't always follow that perfectly -- extra values here would
