@@ -135,19 +135,35 @@ export default function AnalyticsScripts({
         </>
       )}
 
-      {ready && pixelId && (
-        <Script id="meta-pixel-init" strategy="afterInteractive">
+      {/* Meta Pixel — the fbq queue stub + init + PageView run immediately so
+          ViewContent / AddToCart / InitiateCheckout / Purchase fired before
+          fbevents.js arrives are queued, never lost. fbevents.js itself is
+          loaded later (first interaction / delay) to protect page speed. */}
+      {pixelId && (
+        <Script id="meta-pixel-stub" strategy="afterInteractive">
           {`
-            !function(f,b,e,v,n,t,s)
-            {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-            n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-            if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-            n.queue=[];t=b.createElement(e);t.async=!0;
-            t.src=v;s=b.getElementsByTagName(e)[0];
-            s.parentNode.insertBefore(t,s)}(window, document,'script',
-            'https://connect.facebook.net/en_US/fbevents.js');
-            fbq('init', '${pixelId}');
-            fbq('track', 'PageView');
+            (function(f){
+              if(f.fbq)return;
+              var n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+              if(!f._fbq)f._fbq=n;
+              n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
+              f.fbq('init','${pixelId}');
+              f.fbq('track','PageView');
+            })(window);
+          `}
+        </Script>
+      )}
+      {ready && pixelId && (
+        <Script id="meta-pixel-load" strategy="afterInteractive">
+          {`
+            (function(d){
+              if(window.__fbeventsLoading)return;
+              window.__fbeventsLoading=true;
+              var t=d.createElement('script');t.async=true;
+              t.src='https://connect.facebook.net/en_US/fbevents.js';
+              var s=d.getElementsByTagName('script')[0];
+              s.parentNode.insertBefore(t,s);
+            })(document);
           `}
         </Script>
       )}

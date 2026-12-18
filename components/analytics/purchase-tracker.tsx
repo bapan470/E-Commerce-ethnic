@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { setGtagUserData } from '@/lib/gtag-track';
+import { setGtagUserData, fireMetaEvent } from '@/lib/gtag-track';
 
 interface PurchaseTrackerItem {
   product_id: string | null;
@@ -59,6 +59,38 @@ export default function PurchaseTracker({
   shippingState,
   shippingPostalCode,
 }: PurchaseTrackerProps) {
+  // Meta Pixel "Purchase" — independent of GA4 so it still fires if gtag is
+  // off. Deduped per order (sessionStorage) and sent with eventID = orderId
+  // so Meta also de-duplicates it against any server-side (CAPI) copy.
+  useEffect(() => {
+    const metaKey = `meta_purchase_${orderId}`;
+    try {
+      if (sessionStorage.getItem(metaKey)) return;
+      sessionStorage.setItem(metaKey, '1');
+    } catch {
+      // sessionStorage unavailable — fall through and track anyway.
+    }
+    fireMetaEvent(
+      'Purchase',
+      {
+        content_ids: items
+          .map((i) => String(i.feed_item_id ?? i.product_id ?? ''))
+          .filter(Boolean),
+        content_type: 'product',
+        contents: items.map((i) => ({
+          id: String(i.feed_item_id ?? i.product_id ?? i.product_name),
+          quantity: i.quantity,
+          item_price: i.price,
+        })),
+        num_items: items.reduce((n, i) => n + (i.quantity || 1), 0),
+        value,
+        currency: 'INR',
+      },
+      orderId
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId]);
+
   useEffect(() => {
     const dedupeKey = `ga4_purchase_${orderId}`;
     try {

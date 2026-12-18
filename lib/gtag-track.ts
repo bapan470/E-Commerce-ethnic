@@ -86,8 +86,8 @@ export function fireMetaEvent(name: string, params: Record<string, unknown>, eve
   let attempts = 0;
   const maxAttempts = 20;
   const tryFire = () => {
-    const cfg = getTrackingConfig();
-    if (!cfg.metaEvents) return;
+    // fbq only exists when a Meta Pixel ID is saved + enabled in Admin > Marketing,
+    // so no extra flag is needed: no pixel => no fbq => nothing fires.
     const fbq = (window as any).fbq;
     if (typeof fbq === 'function') {
       if (eventId) fbq('track', name, params, { eventID: eventId });
