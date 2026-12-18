@@ -88,6 +88,23 @@ export default function PurchaseTracker({
       },
       orderId
     );
+
+    // Server-side copy (Meta Conversions API). Same event_id => Meta dedupes
+    // it against the browser event above. Silent no-op unless
+    // META_CAPI_ACCESS_TOKEN is set on the server.
+    const cookie = (n: string) =>
+      document.cookie.split('; ').find((c) => c.startsWith(n + '='))?.split('=').slice(1).join('=');
+    let fbc = cookie('_fbc');
+    if (!fbc) {
+      const fbclid = new URLSearchParams(window.location.search).get('fbclid');
+      if (fbclid) fbc = `fb.1.${Date.now()}.${fbclid}`;
+    }
+    fetch('/api/meta/capi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId, fbp: cookie('_fbp'), fbc, sourceUrl: window.location.href }),
+      keepalive: true,
+    }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
 
