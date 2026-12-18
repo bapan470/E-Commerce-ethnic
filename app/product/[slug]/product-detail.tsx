@@ -571,8 +571,15 @@ export default function ProductDetail({
   // selected colour variant, matching what the shopper actually sees.
   // Keyed on baseProduct.id (not variant/size) so switching size doesn't
   // re-fire this — a size change isn't a new "product view".
+  // De-dupe: the size auto-selects (e.g. Free Size) a moment after first render,
+  // which changes the deps below and used to fire view_item twice. We wait a
+  // beat so the final id settles, and fire only once per product page view.
+  const viewItemFiredFor = useRef<string | null>(null);
   useEffect(() => {
     if (!product) return;
+    if (viewItemFiredFor.current === baseProduct?.id) return;
+    const timer = setTimeout(() => {
+    viewItemFiredFor.current = baseProduct?.id ?? product.id;
     fireGtagEvent('view_item', {
       currency: 'INR',
       value: selectedSizePrice || product.price,
@@ -592,6 +599,8 @@ export default function ProductDetail({
         },
       ],
     });
+    }, 700);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseProduct?.id, variant?.id, selectedSize]);
 
