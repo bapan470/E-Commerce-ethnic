@@ -906,13 +906,15 @@ export default function CheckoutPage() {
   // tracking API (debounced) so we can email them later if they never finish.
   const [trackingEmail, setTrackingEmail] = useState('');
   useEffect(() => {
-    if (!trackingEmail || !trackingEmail.includes('@') || items.length === 0) return;
+    const hasEmail = !!trackingEmail && trackingEmail.includes('@');
+    const hasPhone = shipPhone.replace(/\D/g, '').length >= 10;
+    if ((!hasEmail && !hasPhone) || items.length === 0) return;
     const timer = setTimeout(() => {
       fetch('/api/cart-track', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: trackingEmail,
+          email: hasEmail ? trackingEmail : null,
           // Sent as typed — /api/cart-track stores it as-is; the admin
           // panel's wa.me link normalizes it before building the URL.
           phone: shipPhone,
