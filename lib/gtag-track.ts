@@ -14,7 +14,13 @@
  * the `purchase` event, so `add_to_cart` / `begin_checkout` (and any
  * other event fired via this helper) get the same reliability.
  */
-export function fireGtagEvent(eventName: string, params: Record<string, unknown>): void {
+export function fireGtagEvent(
+  eventName: string,
+  params: Record<string, unknown>,
+  // Optional Meta event id. When the same event is also sent server-side
+  // (Conversions API) with this exact id, Meta counts it once.
+  metaEventId?: string
+): void {
   if (typeof window === 'undefined') return;
 
   let attempts = 0;
@@ -37,7 +43,7 @@ export function fireGtagEvent(eventName: string, params: Record<string, unknown>
 
   tryFire();
   // Meta Pixel standard event with the same data (no-op when the pixel is off).
-  fireMetaEventForGtag(eventName, params);
+  fireMetaEventForGtag(eventName, params, metaEventId);
 }
 
 // ---------------------------------------------------------------------------
@@ -100,7 +106,7 @@ export function fireMetaEvent(name: string, params: Record<string, unknown>, eve
   tryFire();
 }
 
-function fireMetaEventForGtag(eventName: string, params: Record<string, unknown>): void {
+function fireMetaEventForGtag(eventName: string, params: Record<string, unknown>, metaEventId?: string): void {
   const map: Record<string, string> = {
     view_item: 'ViewContent',
     add_to_cart: 'AddToCart',
@@ -116,7 +122,7 @@ function fireMetaEventForGtag(eventName: string, params: Record<string, unknown>
     value: typeof params.value === 'number' ? params.value : undefined,
     currency: (params.currency as string) || 'INR',
     num_items: items.reduce((n, i) => n + (Number(i.quantity) || 1), 0) || undefined,
-  });
+  }, metaEventId);
 }
 
 /**
