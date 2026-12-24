@@ -147,7 +147,22 @@ export default function AnalyticsScripts({
               var n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};
               if(!f._fbq)f._fbq=n;
               n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
-              f.fbq('init','${pixelId}');
+              var m={};
+              try{
+                m=JSON.parse(localStorage.getItem('meta_match')||'{}');
+                var id=localStorage.getItem('meta_visitor_id');
+                if(!id){id='v'+Date.now()+Math.random().toString(36).slice(2);localStorage.setItem('meta_visitor_id',id);}
+                m.external_id=id;
+              }catch(e){}
+              try{
+                // fbevents.js der se load hota hai, isliye ad click id (fbc) yahin turant save karte hain
+                var c=new URLSearchParams(location.search).get('fbclid');
+                if(c&&document.cookie.indexOf(c)===-1){
+                  var h=location.hostname,d=h.indexOf('www.')===0?';domain='+h.slice(3):'';
+                  document.cookie='_fbc=fb.1.'+Date.now()+'.'+c+';max-age=7776000;path=/;SameSite=Lax'+d;
+                }
+              }catch(e){}
+              f.fbq('init','${pixelId}',m);
               f.fbq('track','PageView');
             })(window);
           `}

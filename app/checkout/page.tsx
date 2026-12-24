@@ -43,6 +43,7 @@ import {
 } from '@/lib/pincode-api';
 import { trackEvent, getSessionId } from '@/lib/track-api';
 import { fireGtagEvent } from '@/lib/gtag-track';
+import { saveMetaMatch } from '@/lib/meta-match';
 import {
   CheckoutBumpSettings,
   DEFAULT_CHECKOUT_BUMP_SETTINGS,
@@ -1676,6 +1677,8 @@ export default function CheckoutPage() {
       pincode,
       country: country || 'India',
     };
+
+    saveMetaMatch({ email: customerEmail, phone: customerPhone, firstName, lastName, city, state: stateName, pincode, country });
 
     // GA4 funnel step "Add payment": shopper pressed Place Order with valid details and
     // a chosen payment method (online / cod / partial). Drop-off between this step and
