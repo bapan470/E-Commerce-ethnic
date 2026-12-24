@@ -1121,40 +1121,13 @@ export default function CheckoutPage() {
           },
         });
       });
-      // One id shared by the browser pixel and the server-side (Conversions
-      // API) InitiateCheckout below, so Meta counts the event once.
+      // Unique id sent with the browser pixel InitiateCheckout. Meta's automatic
+      // Conversions API copy of the same event can then be matched to it, so it's
+      // counted once (fixes the "missing deduplication keys" diagnostic).
       const metaCheckoutEventId =
         typeof crypto !== 'undefined' && 'randomUUID' in crypto
           ? crypto.randomUUID()
           : `ic_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-      try {
-        const readCookie = (n: string) =>
-          document.cookie.split('; ').find((c) => c.startsWith(n + '='))?.split('=').slice(1).join('=');
-        let fbc = readCookie('_fbc');
-        if (!fbc) {
-          const fbclid = new URLSearchParams(window.location.search).get('fbclid');
-          if (fbclid) fbc = `fb.1.${Date.now()}.${fbclid}`;
-        }
-        fetch('/api/meta/capi-checkout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            eventId: metaCheckoutEventId,
-            value: subtotal,
-            items: items.map((item) => ({
-              id: String(item.feedItemId ?? item.product.id),
-              quantity: item.quantity ?? 1,
-              price: item.product.price,
-            })),
-            fbp: readCookie('_fbp'),
-            fbc,
-            sourceUrl: window.location.href,
-          }),
-          keepalive: true,
-        }).catch(() => {});
-      } catch {
-        // tracking must never break checkout
-      }
       // Fire GA4 / Google Ads begin_checkout event (retries if gtag.js
       // hasn't finished loading yet — see lib/gtag-track.ts)
       fireGtagEvent('begin_checkout', {

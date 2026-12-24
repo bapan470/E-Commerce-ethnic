@@ -23,6 +23,7 @@ import { getVariantDisplayName } from '@/lib/variant-display-name';
 import { toPublicMediaUrl, toPublicMediaUrls } from '@/lib/media-url';
 import { getBlurPreviews } from '@/lib/blur-preview';
 import ProductDetail from './product-detail';
+import { getServerSupabase } from '@/lib/supabase-server';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.aruhihandlooms.com';
 
@@ -54,6 +55,10 @@ export async function buildProductMetadata(slug: string): Promise<Metadata> {
   }
 
   const { product, variant } = resolved;
+  // Admin (Master) se bheja hua SEO title/description. Khali ho to neeche wala purana tareeka.
+  const { data: seo } = variant
+    ? { data: null }
+    : await getServerSupabase().from('products').select('meta_title, meta_description').eq('id', product.id).maybeSingle();
   // BUG FIX: this used to just append " - {colour}" onto product.name,
   // which duplicates the colour when it's already baked into the base
   // name (e.g. "Maroon Handloom Rayon Kurti with Palazzo - Steel Blue" --
@@ -81,10 +86,11 @@ export async function buildProductMetadata(slug: string): Promise<Metadata> {
       })
     : null;
 
-  const title = variant?.meta_title || variantSeoFallback?.metaTitle || `${displayName} | AruhiHandlooms`;
+  const title = variant?.meta_title || variantSeoFallback?.metaTitle || seo?.meta_title || `${displayName} | AruhiHandlooms`;
   const description =
     variant?.meta_description ||
     variantSeoFallback?.metaDescription ||
+    seo?.meta_description ||
     product.description ||
     `Buy ${displayName} - ${product.fabric} from ${product.origin}. Handwoven ethnic wear from AruhiHandlooms.`;
   const url = `${SITE_URL}/product/${slug}`;
