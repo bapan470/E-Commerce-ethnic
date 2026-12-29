@@ -512,3 +512,54 @@ export async function trackDelhiveryShipment(waybill: string): Promise<TrackingR
     };
   }
 }
+
+/** Delhivery packing slip: har waybill ke label PDF ka link. */
+export async function getDelhiveryLabels(
+  waybills: string[],
+  size: 'A4' | '4R'
+): Promise<Array<{ waybill: string; url: string }>> {
+  const qs = new URLSearchParams({ wbns: waybills.join(','), pdf: 'true', pdf_size: size });
+  const res = await fetch(`${getBaseUrl()}/api/p/packing_slip?${qs.toString()}`, {
+    headers: { Authorization: `Token ${getApiToken()}` },
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(`Delhivery label nahi mila (HTTP ${res.status}).`);
+  const packages: any[] = Array.isArray(data.packages) ? data.packages : [];
+  return packages
+    .map((p) => ({ waybill: String(p?.wbn ?? ''), url: String(p?.pdf_download_link ?? '') }))
+    .filter((p) => p.url.startsWith('https://'));
+}
+
+/** Delhivery se warehouse par parcel uthane (pickup) ki request. */
+export async function requestDelhiveryPickup(params: {
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM:SS
+  packageCount: number;
+}): Promise<{ success: boolean; pickupId?: string; remark?: string }> {
+  const settings = await fetchDelhiverySettingsServer();
+  if (!settings.enabled || !settings.pickup_location_name) {
+    throw new Error('Delhivery pickup location Admin → Settings me set nahi hai ya integration band hai.');
+  }
+  const res = await fetch(`${getBaseUrl()}/fm/request/new/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Token ${getApiToken()}` },
+    body: JSON.stringify({
+      pickup_location: settings.pickup_location_name,
+      pickup_date: params.date,
+      pickup_time: params.time,
+      expected_package_count: params.packageCount,
+    }),
+    cache: 'no-store',
+  });
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* Delhivery kabhi kabhi plain text error deta hai */
+  }
+  if (res.ok && data?.pickup_id) return { success: true, pickupId: String(data.pickup_id) };
+  // Error ka asli jawab hi dikhao, taaki wajah saaf rahe
+  return { success: false, remark: `Delhivery (HTTP ${res.status}): ${text.slice(0, 300)}` };
+}
