@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { verifyAdminToken, ADMIN_SESSION_COOKIE } from '@/lib/admin-auth';
-import { getDelhiveryLabels } from '@/lib/delhivery-api';
+import { getDelhiveryLabels, getDelhiverySlips } from '@/lib/delhivery-api';
+import { getBrandSettings } from '@/lib/brand-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,11 @@ export async function GET(req: Request) {
   }
 
   try {
+    // Master admin ke apne label design ke liye: PDF ke badle data aur logo
+    if (params.get('format') === 'data') {
+      const [packages, brand] = await Promise.all([getDelhiverySlips(waybills), getBrandSettings()]);
+      return NextResponse.json({ success: true, packages, logo: brand.logo_url });
+    }
     const labels = await getDelhiveryLabels(waybills, params.get('size') === '4R' ? '4R' : 'A4');
     return NextResponse.json({ success: true, labels });
   } catch (err) {

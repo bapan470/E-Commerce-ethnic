@@ -563,3 +563,18 @@ export async function requestDelhiveryPickup(params: {
   // Error ka asli jawab hi dikhao, taaki wajah saaf rahe
   return { success: false, remark: `Delhivery (HTTP ${res.status}): ${text.slice(0, 300)}` };
 }
+
+/** Label ka data (PDF nahi), apna design banane ke liye. */
+export async function getDelhiverySlips(waybills: string[]): Promise<Array<Record<string, unknown>>> {
+  const qs = new URLSearchParams({ wbns: waybills.join(',') });
+  const res = await fetch(`${getBaseUrl()}/api/p/packing_slip?${qs.toString()}`, {
+    headers: { Authorization: `Token ${getApiToken()}` },
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(data?.packages)) throw new Error(`Delhivery label data nahi mila (HTTP ${res.status}).`);
+  // Delhivery ke logo / barcode ki bhaari images hata dete hain
+  return data.packages.map((p: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(p).filter(([, v]) => !(typeof v === 'string' && v.startsWith('data:'))))
+  );
+}
