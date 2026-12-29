@@ -5,6 +5,7 @@ import { fetchFulfillmentSettings } from '@/lib/marketing-api';
 import { fetchShippingSettings } from '@/lib/pincode-api';
 import { resolveGoogleProductCategory } from '@/lib/google-category';
 import { toPublicMediaUrls } from '@/lib/media-url';
+import { hasSeparateBaseColor } from '@/lib/feed-base-color';
 import type { Product } from '@/lib/types';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.aruhihandlooms.com';
@@ -51,6 +52,9 @@ function ensureColorMentioned(description: string, color: string): string {
 
 function escapeXml(input: string): string {
   return input
+    // one illegal control character in any description breaks the whole feed
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -159,7 +163,7 @@ export async function GET() {
     <item>
       <g:id>${escapeXml(id)}</g:id>
       <g:item_group_id>${escapeXml(itemGroupId)}</g:item_group_id>
-      <title>${escapeXml(title)}</title>
+      <title>${escapeXml(title.slice(0, 150))}</title>
       <description>${escapeXml(ensureColorMentioned(product.description || product.name, color).slice(0, 5000))}</description>
       <link>${escapeXml(link)}</link>
       <g:image_link>${escapeXml(image)}</g:image_link>
@@ -214,7 +218,28 @@ export async function GET() {
       // page. Sending one price for a bundle of sizes that don't all cost
       // the same is exactly what triggers "price mismatch" disapprovals,
       // so each size gets its own feed item with its own price and stock.
-      return variants
+      // The original colour has no variant row, so send it from the product
+      // row. ?color=base is only on this NEW item's link: it stops the page
+      // auto-switching to the default variant. Existing links are unchanged.
+      let baseItem = '';
+      if (hasSeparateBaseColor(p, variants)) {
+        const color = p.colors[0].trim();
+        baseItem = renderItem({
+          id: p.id,
+          itemGroupId: p.id,
+          title: p.name.toLowerCase().includes(color.toLowerCase()) ? p.name : `${p.name} - ${color}`,
+          link: `${SITE_URL}/product/${p.slug}?color=base`,
+          images: p.images,
+          inStock: p.inStock && p.stock_quantity > 0,
+          price: p.price,
+          mrp: p.mrp,
+          color,
+          size: (p.sizes || [])[0] || 'Free Size',
+          product: p,
+        });
+      }
+
+      return baseItem + variants
         .flatMap((v) => {
           const sizes = v.product_variant_sizes ?? [];
           const images = v.images && v.images.length > 0 ? v.images : p.images || [];

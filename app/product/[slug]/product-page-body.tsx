@@ -153,6 +153,13 @@ export async function ProductPageBody({ slug, size }: { slug: string; size?: str
   const sizeParam = size?.trim();
   const matchedSize = sizeParam ? variant?.sizes.find((s) => s.size === sizeParam) : undefined;
   const offerPrice = matchedSize?.price_override ?? variant?.price_override ?? product?.price ?? 0;
+  // A colour's real stock is the sum of its size rows (same rule as the feed
+  // and the visible page), not the base product's flag.
+  const offerInStock = matchedSize
+    ? matchedSize.stock_quantity > 0
+    : variant?.sizes.length
+      ? variant.sizes.some((s) => s.stock_quantity > 0)
+      : !!product?.inStock;
 
   // Same source of truth as app/api/merchant-feed/route.ts (Admin >
   // Marketing > Shipping & Returns Timing) -- keeping this schema in sync
@@ -240,7 +247,7 @@ export async function ProductPageBody({ slug, size }: { slug: string; size?: str
           priceCurrency: 'INR',
           price: offerPrice,
           availability:
-            (matchedSize ? matchedSize.stock_quantity > 0 : product.inStock)
+            offerInStock
               ? 'https://schema.org/InStock'
               : 'https://schema.org/OutOfStock',
           itemCondition: 'https://schema.org/NewCondition',

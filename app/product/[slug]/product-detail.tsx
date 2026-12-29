@@ -266,6 +266,8 @@ export default function ProductDetail({
     if (!baseProduct) return;
     if (variant) return;
     if (params.slug !== baseProduct.slug) return;
+    // Shopping feed link for the original colour -- stay on it.
+    if (new URLSearchParams(window.location.search).get('color') === 'base') return;
     if (defaultVariantAppliedForRef.current === baseProduct.id) return;
     defaultVariantAppliedForRef.current = baseProduct.id;
     let cancelled = false;

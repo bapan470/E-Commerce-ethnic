@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { getServerSupabase } from '@/lib/supabase-server';
 import { fetchProductsServer } from '@/lib/products-api-server';
+import { hasSeparateBaseColor } from '@/lib/feed-base-color';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.aruhihandlooms.com';
 
@@ -45,6 +46,8 @@ interface ReviewRow {
 interface VariantRow {
   id: string;
   product_id: string;
+  color: string | null;
+  images: string[] | null;
   product_variant_sizes: { size: string }[] | null;
 }
 
@@ -76,11 +79,12 @@ export async function GET() {
   //   variant with no sizes             -> variant id
   //   variant with sizes                -> `${variant id}-${size without spaces, max 10 chars}`
   const skusByProduct = new Map<string, string[]>();
+  const variantsByProduct = new Map<string, VariantRow[]>();
   if (productIds.length > 0) {
     const supabase = getServerSupabase();
     const { data: variants, error: vErr } = await supabase
       .from('product_variants')
-      .select('id, product_id, product_variant_sizes(size)')
+      .select('id, product_id, color, images, product_variant_sizes(size)')
       .in('product_id', productIds);
     if (vErr) {
       return new NextResponse(`Failed to load variants: ${vErr.message}`, { status: 500 });
@@ -91,7 +95,12 @@ export async function GET() {
       if (sizes.length === 0) list.push(v.id);
       else for (const s of sizes) list.push(`${v.id}-${s.size.replace(/\s+/g, '').slice(0, 10)}`);
       skusByProduct.set(v.product_id, list);
+      variantsByProduct.set(v.product_id, [...(variantsByProduct.get(v.product_id) ?? []), v]);
     }
+    variantsByProduct.forEach((list, productId) => {
+      const p = productById.get(productId);
+      if (p && hasSeparateBaseColor(p, list)) skusByProduct.get(productId)?.unshift(productId);
+    });
   }
 
   const reviewXml = reviews
