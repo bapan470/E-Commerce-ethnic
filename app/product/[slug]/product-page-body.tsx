@@ -1,3 +1,4 @@
+import { fetchCatalogVideoSettings } from '@/lib/settings-api';
 // Shared server-side rendering for the product page.
 //
 // Split out of page.tsx so the SAME markup/metadata/JSON-LD can be served by
@@ -208,6 +209,7 @@ export async function ProductPageBody({ slug, size }: { slug: string; size?: str
   // generic shimmer for those, so this can never produce a blank/broken
   // state. See lib/blur-preview.ts (Part 1) and components/product/
   // product-gallery.tsx (Part 2).
+  const videoSettings = await fetchCatalogVideoSettings();
   const blurPreviews = Object.fromEntries(await getBlurPreviews(videoThumbnails));
 
   // Colour swatches, fetched here on the server (same query the browser used
@@ -342,6 +344,7 @@ export async function ProductPageBody({ slug, size }: { slug: string; size?: str
             response, so the browser can start fetching the photo
             immediately in parallel with hydration. */}
         <ProductDetail
+          initialVideoAutoplay={videoSettings.product_page_autoplay}
           initialProduct={product}
           initialVariant={variant}
           blurPreviews={blurPreviews}

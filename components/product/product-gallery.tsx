@@ -2,11 +2,12 @@
 
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import Image from 'next/image';
-import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, X, ZoomIn } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, X, ZoomIn, PlayCircle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { preloadImages } from '@/lib/preload-image';
 import { GALLERY_BLUR_DATA_URL, THUMB_BLUR_DATA_URL, resolveBlurDataUrl } from '@/lib/image-placeholder';
+import responsiveImageLoader from '@/lib/cloudflare-image-loader';
 import ProductVideoPeek from './product-video-peek';
 
 interface ProductGalleryProps {
@@ -35,6 +36,8 @@ interface ProductGalleryProps {
    *  image not present in this map — never a blank/broken state either
    *  way. Optional so existing callers without it are unaffected. */
   blurPreviews?: Record<string, string>;
+  /** Admin > Settings: show the video as the first slide, muted autoplay. */
+  autoplayVideo?: boolean;
 }
 
 /**
@@ -107,6 +110,7 @@ export default function ProductGallery({
   productPrice,
   productMrp,
   blurPreviews,
+  autoplayVideo = false,
 }: ProductGalleryProps) {
   // Memoized so this array is referentially stable across renders (it's a
   // dependency of the preload effect below) -- without this, a brand new
@@ -120,6 +124,18 @@ export default function ProductGallery({
 
   const thumbColRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [failedVideo, setFailedVideo] = useState<string | null>(null);
+  const hasVideoSlide = autoplayVideo && !!videoUrl && failedVideo !== videoUrl;
+  // Slide 0 is the video when enabled, so photo N sits at slide N + offset.
+  const offset = hasVideoSlide ? 1 : 0;
+  const slideCount = valid.length + offset;
+  const imageIdx = Math.min(Math.max(active - offset, 0), valid.length - 1);
+  const onVideoSlide = hasVideoSlide && active === 0;
+  // Compare by content: the parent passes a new array on every render, which
+  // would otherwise jump the gallery back to the start.
+  const mediaKey = `${videoUrl ?? ''}|${images.join('|')}`;
 
   // Reset to the first image whenever the image set changes (e.g. colour
   // swap) — BOTH the React `active` state AND the native scroll position
@@ -141,12 +157,13 @@ export default function ProductGallery({
   // One effect, one hardcoded reset to 0/left:0, fixes both in lockstep.
   useEffect(() => {
     setActive(0);
+    if (videoRef.current) videoRef.current.currentTime = 0;
     const el = stageRef.current;
     if (!el) return;
     el.scrollTo({ left: 0, behavior: 'instant' as ScrollBehavior });
-  }, [images]);
+  }, [mediaKey, hasVideoSlide]);
 
-  const clamp = useCallback((idx: number) => (idx + valid.length) % valid.length, [valid.length]);
+  const clamp = useCallback((idx: number) => (idx + slideCount) % slideCount, [slideCount]);
 
   // LCP FIX. The first photo is this page's Largest Contentful Paint, and on
   // a slow phone connection every other byte competes with it. Before, the
@@ -194,6 +211,18 @@ export default function ProductGallery({
     setActive((prev) => (prev === idx ? prev : clamp(idx)));
   };
 
+  // Play (always muted) only while the video slide is the one being viewed.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (onVideoSlide && !lightboxOpen) {
+      video.muted = true;
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  }, [onVideoSlide, lightboxOpen, mediaKey]);
+
   const scrollThumbCol = (dir: 1 | -1) => {
     thumbColRef.current?.scrollBy({ top: dir * 96, behavior: 'smooth' });
   };
@@ -217,36 +246,52 @@ export default function ProductGallery({
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLightboxOpen(false);
-      if (e.key === 'ArrowRight') goTo(active + 1);
-      if (e.key === 'ArrowLeft') goTo(active - 1);
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (step) {
+        setActive((a) => ((Math.max(a - offset, 0) + step + valid.length) % valid.length) + offset);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = overflow;
       window.removeEventListener('keydown', onKey);
     };
-  }, [lightboxOpen, active, goTo]);
+  }, [lightboxOpen, offset, valid.length]);
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex gap-3">
         {/* Desktop: vertical thumbnail rail */}
-        {valid.length > 1 && (
+        {slideCount > 1 && (
           <div className="relative hidden w-16 shrink-0 flex-col sm:flex lg:w-[72px]">
             <div
               ref={thumbColRef}
               className="no-scrollbar flex max-h-[500px] w-full flex-col gap-3 overflow-y-auto"
             >
+              {hasVideoSlide && (
+                <button
+                  type="button"
+                  onClick={() => goTo(0)}
+                  aria-label="View product video"
+                  aria-current={onVideoSlide}
+                  className={cn(
+                    'relative flex aspect-square w-full shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 bg-muted',
+                    onVideoSlide ? 'border-primary' : 'border-border/60 hover:border-primary/40'
+                  )}
+                >
+                  <PlayCircle className="h-6 w-6 text-primary" />
+                </button>
+              )}
               {valid.map((img, idx) => (
                 <button
                   key={`${idx}-${img}`}
                   type="button"
-                  onClick={() => goTo(idx)}
+                  onClick={() => goTo(idx + offset)}
                   aria-label={`View image ${idx + 1}`}
-                  aria-current={active === idx}
+                  aria-current={active === idx + offset}
                   className={cn(
                     'relative aspect-square w-full shrink-0 overflow-hidden rounded-lg border-2',
-                    active === idx ? 'border-primary' : 'border-border/60 hover:border-primary/40'
+                    active === idx + offset ? 'border-primary' : 'border-border/60 hover:border-primary/40'
                   )}
                 >
                   <Image
@@ -307,6 +352,33 @@ export default function ProductGallery({
                   nearest photo, mouse-wheel/trackpad support) rather than a
                   JS-driven slide animation. */}
               <div className="flex h-full">
+                {hasVideoSlide && (
+                  <div className="relative h-full w-full shrink-0 snap-start snap-always">
+                    <video
+                      key={videoUrl}
+                      ref={videoRef}
+                      src={videoUrl!}
+                      poster={responsiveImageLoader({ src: valid[0], width: 828 })}
+                      muted
+                      autoPlay
+                      playsInline
+                      preload="auto"
+                      aria-label={`${alt} - product video`}
+                      className="h-full w-full object-contain"
+                      // Tap to pause/play (also covers browsers that block autoplay).
+                      onClick={(e) => {
+                        const v = e.currentTarget;
+                        if (v.paused) v.play().catch(() => {});
+                        else v.pause();
+                      }}
+                      // Plays once, then moves on to the photos.
+                      onEnded={() => {
+                        if (onVideoSlide && valid.length > 0) goTo(1);
+                      }}
+                      onError={() => setFailedVideo(videoUrl!)}
+                    />
+                  </div>
+                )}
                 {valid.map((img, idx) => (
                   <div
                     key={`${idx}-${img}`}
@@ -328,7 +400,7 @@ export default function ProductGallery({
                       // Photos 2+ only mount after photo 1 has loaded (see
                       // warmReady above); the two next to the viewed one
                       // load right away, the rest wait until scrolled near.
-                      loading={idx === 0 ? undefined : Math.abs(idx - active) <= 1 ? 'eager' : 'lazy'}
+                      loading={idx === 0 ? undefined : Math.abs(idx + offset - active) <= 1 ? 'eager' : 'lazy'}
                       onLoad={idx === 0 ? () => setWarmReady(true) : undefined}
                       // The image actually on screen is this page's LCP
                       // (Largest Contentful Paint) element — fetchPriority
@@ -348,7 +420,7 @@ export default function ProductGallery({
                       blurDataURL={blurDataUrlFor(img, blurPreviews, GALLERY_BLUR_DATA_URL)}
                       className={cn(
                         'select-none object-contain transition-opacity duration-150 cursor-zoom-in',
-                        idx === active && zooming ? 'sm:opacity-0' : 'opacity-100'
+                        idx + offset === active && zooming ? 'sm:opacity-0' : 'opacity-100'
                       )}
                     />
                     )}
@@ -361,12 +433,12 @@ export default function ProductGallery({
                 that tracks the cursor — the "inspect the fabric" zoom. Only
                 mounted while actually hovering, so it costs nothing until the
                 user shows intent to zoom. */}
-            {zooming && (
+            {zooming && !onVideoSlide && (
               <div
                 aria-hidden
                 className="pointer-events-none absolute inset-0 hidden bg-no-repeat sm:block"
                 style={{
-                  backgroundImage: `url(${valid[active]})`,
+                  backgroundImage: `url(${valid[imageIdx]})`,
                   backgroundSize: '220%',
                   backgroundPosition: `${zoomPos.x}% ${zoomPos.y}%`,
                 }}
@@ -379,12 +451,13 @@ export default function ProductGallery({
               </Badge>
             )}
 
-            {valid.length > 1 && (
+            {slideCount > 1 && (
               <span className="absolute right-3 top-3 rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-sm sm:hidden">
-                {active + 1} / {valid.length}
+                {active + 1} / {slideCount}
               </span>
             )}
 
+            {!onVideoSlide && (
             <button
               type="button"
               aria-label="Zoom image"
@@ -396,8 +469,11 @@ export default function ProductGallery({
             >
               <ZoomIn className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Click to zoom</span>
             </button>
+            )}
 
             {videoUrl && productId && productSlug && (
+              /* Floating popup stays hidden while the main video is on screen. */
+              <div className={onVideoSlide ? 'hidden' : 'contents'}>
               <ProductVideoPeek
                 videoUrl={videoUrl}
                 posterUrl={valid[0]}
@@ -409,11 +485,12 @@ export default function ProductGallery({
                 price={productPrice}
                 mrp={productMrp}
               />
+              </div>
             )}
 
-            {valid.length > 1 && (
+            {slideCount > 1 && (
               <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-center justify-center gap-1.5 sm:hidden">
-                {valid.map((_, idx) => (
+                {Array.from({ length: slideCount }, (_, idx) => (
                   <span
                     key={idx}
                     className={cn(
@@ -432,8 +509,8 @@ export default function ProductGallery({
         <Lightbox
           images={valid}
           alt={alt}
-          active={active}
-          onActiveChange={setActive}
+          active={imageIdx}
+          onActiveChange={(idx) => setActive(idx + offset)}
           onClose={() => setLightboxOpen(false)}
           blurPreviews={blurPreviews}
         />

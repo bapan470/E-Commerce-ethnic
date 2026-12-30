@@ -961,10 +961,13 @@ export async function fetchImageSearchAiSettingsServer(): Promise<ImageSearchAiS
 // ---------------------------------------------------------------------
 export interface CatalogVideoSettings {
   default_enabled: boolean;
+  /** Product page: video is the first gallery slide and autoplays muted. */
+  product_page_autoplay: boolean;
 }
 
 export const DEFAULT_CATALOG_VIDEO_SETTINGS: CatalogVideoSettings = {
   default_enabled: true,
+  product_page_autoplay: true,
 };
 
 export async function fetchCatalogVideoSettings(): Promise<CatalogVideoSettings> {

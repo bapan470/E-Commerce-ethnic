@@ -15,6 +15,7 @@ import {
   uploadVariantImage,
   VariantWithSizes,
 } from '@/lib/variants-api';
+import { uploadProductVideo } from '@/lib/products-api';
 import { generateVariantSku, generateSizeSku } from '@/lib/sku';
 import { generateVariantSeoContent } from '@/lib/variant-seo-content';
 import { COLOR_PRESETS, findPresetByName, searchPresets, ColorPreset } from '@/lib/color-presets';
@@ -406,6 +407,24 @@ export default function ProductVariantsManager({
     } finally {
       setUploading(false);
       e.target.value = '';
+    }
+  };
+
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const onUploadVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    setUploadingVideo(true);
+    try {
+      const url = await uploadProductVideo(file, `${form.color || 'variant'}-video`);
+      setForm((f) => ({ ...f, video: url }));
+      toast.success('Video uploaded. Save the variant to apply it.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Video upload failed');
+    } finally {
+      setUploadingVideo(false);
+      input.value = '';
     }
   };
 
@@ -1122,13 +1141,26 @@ export default function ProductVariantsManager({
 
             <div className="grid gap-1.5">
               <Label htmlFor="v-video" className="flex items-center gap-1.5">
-                <Video className="h-3.5 w-3.5" /> Video URL (optional)
+                <Video className="h-3.5 w-3.5" /> Colour video (optional)
               </Label>
+              <label className="flex w-fit cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted">
+                {uploadingVideo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                {uploadingVideo ? 'Uploading…' : 'Upload video'}
+                <input type="file" accept="video/*" className="hidden" disabled={uploadingVideo} onChange={onUploadVideo} />
+              </label>
+              {form.video && (
+                <div className="flex items-end gap-3">
+                  <video src={form.video} muted playsInline controls preload="metadata" className="h-32 rounded-md bg-muted" />
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm((f) => ({ ...f, video: '' }))}>
+                    Remove video
+                  </Button>
+                </div>
+              )}
               <Input
                 id="v-video"
                 value={form.video}
                 onChange={(e) => setForm((f) => ({ ...f, video: e.target.value }))}
-                placeholder="Short fabric/drape/try-on video link for this colour"
+                placeholder="Or paste a video link"
               />
               <p className="text-xs text-muted-foreground">
                 Shows as the first slide in this colour&apos;s gallery on the product page. Leave blank to use the

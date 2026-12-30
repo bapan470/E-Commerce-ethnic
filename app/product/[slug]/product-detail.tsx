@@ -45,6 +45,7 @@ import ProductHighlights from '@/components/product/product-highlights';
 import PriceQuickBrowseBar from '@/components/product/price-quick-browse-bar';
 import BogoOfferSheet from '@/components/product/bogo-offer-sheet';
 import SizeChart from '@/components/product/size-chart';
+import { fetchCatalogVideoSettings } from '@/lib/settings-api';
 import ProductGallery from '@/components/product/product-gallery';
 import { toPublicMediaUrl, toPublicMediaUrls } from '@/lib/media-url';
 import MobileStickyCartBar from '@/components/product/mobile-sticky-cart-bar';
@@ -90,6 +91,7 @@ export default function ProductDetail({
   initialVariant = null,
   blurPreviews,
   initialVariants,
+  initialVideoAutoplay = true,
 }: {
   initialProduct?: Product | null;
   initialVariant?: VariantWithSizes | null;
@@ -101,7 +103,15 @@ export default function ProductDetail({
   /** Colour swatches fetched on the server so they're in the first HTML
    *  (no pop-in / layout shift). Optional -- falls back to a client fetch. */
   initialVariants?: ProductVariant[];
+  initialVideoAutoplay?: boolean;
 } = {}) {
+  // Server value is ISR-cached, so re-read it to apply admin changes at once.
+  const [videoAutoplay, setVideoAutoplay] = useState(initialVideoAutoplay);
+  useEffect(() => {
+    fetchCatalogVideoSettings()
+      .then((s) => setVideoAutoplay(s.product_page_autoplay))
+      .catch(() => {});
+  }, []);
   const params = useParams<{ slug: string }>();
   const router = useRouter();
   const { getBySlug, products, loading } = useProducts();
@@ -787,6 +797,7 @@ export default function ProductDetail({
               alt={seoAltText}
               discount={discount}
               videoUrl={toPublicMediaUrl(product.video_url)}
+              autoplayVideo={videoAutoplay}
               productId={variant?.video ? variant.id : product.id}
               baseProductId={baseProduct?.id}
               productSlug={product.slug}

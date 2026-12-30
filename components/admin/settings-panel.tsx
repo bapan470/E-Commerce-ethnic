@@ -454,6 +454,22 @@ export default function SettingsPanel() {
     }
   };
 
+  const onToggleProductPageVideo = async (checked: boolean) => {
+    if (!catalogVideoForm) return;
+    const next = { ...catalogVideoForm, product_page_autoplay: checked };
+    setCatalogVideoForm(next);
+    setSavingCatalogVideo(true);
+    try {
+      await saveCatalogVideoSettings(next);
+      toast.success('Product page video setting saved');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Save failed');
+      setCatalogVideoForm(catalogVideoForm);
+    } finally {
+      setSavingCatalogVideo(false);
+    }
+  };
+
   const onSubmitCatalogListing = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!catalogListingForm) return;
@@ -1904,6 +1920,24 @@ export default function SettingsPanel() {
             checked={catalogVideoForm.default_enabled}
             disabled={savingCatalogVideo}
             onCheckedChange={onToggleCatalogVideoDefault}
+          />
+        </div>
+      )}
+
+      {catalogVideoForm && (
+        <div className="mt-4 flex max-w-xl items-center justify-between gap-4 rounded-lg border border-border/60 bg-card p-5">
+          <div>
+            <Label htmlFor="product-video-autoplay">Play video first on product page</Label>
+            <p className="text-xs text-muted-foreground">
+              On: the product or colour video plays first, muted, followed by photos. Off: photos
+              first with the small video popup.
+            </p>
+          </div>
+          <Switch
+            id="product-video-autoplay"
+            checked={catalogVideoForm.product_page_autoplay}
+            disabled={savingCatalogVideo}
+            onCheckedChange={onToggleProductPageVideo}
           />
         </div>
       )}
