@@ -1,5 +1,6 @@
 'use client';
 
+import { optimizeVideo } from '@/lib/video-optimize';
 import { supabase } from './supabase';
 import { Product, ProductRow, CategoryRow, Category } from './types';
 
@@ -355,7 +356,11 @@ export async function uploadProductImage(file: File, seoName?: string, folder?: 
   return json.url as string;
 }
 
-export async function uploadProductVideo(file: File, seoName?: string): Promise<string> {
+export async function uploadProductVideo(original: File, seoName?: string): Promise<string> {
+  // Compress in the browser first; falls back to the original file.
+  const file = await optimizeVideo(original);
+  console.info(`[video-optimize] ${(original.size / 1048576).toFixed(1)}MB -> ${(file.size / 1048576).toFixed(1)}MB`);
+
   // Videos upload DIRECTLY from the browser to Supabase Storage using a
   // short-lived signed upload URL/token minted by /api/upload-video
   // (admin-only, tiny JSON request/response). This deliberately does NOT
