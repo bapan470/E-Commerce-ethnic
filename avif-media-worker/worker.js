@@ -98,7 +98,7 @@ async function getWithRange(bucket, key, rangeHeader) {
 
     const size = head.size;
     const start = parseInt(match[1], 10);
-    const end = match[2] ? parseInt(match[2], 10) : size - 1;
+    const end = match[2] ? Math.min(parseInt(match[2], 10), size - 1) : size - 1;
 
     const object = await bucket.get(key, { range: { offset: start, length: end - start + 1 } });
     if (!object) return { object: null, status: 404, rangeHeaders: {} };
@@ -168,8 +168,59 @@ async function resolveKey(env, key, rangeHeader) {
   return null;
 }
 
+// ---------------- Video edge cache ----------------
+// Workers on a Route do not get their responses cached automatically, so
+// videos are stored in Cloudflare's edge cache with the Cache API.
+const VIDEO_RE = /\.(mp4|m4v|mov|webm|ogv)$/i;
+
+// Fetches the WHOLE file (no Range) and stores it. cache.match() can then
+// answer Range requests from this copy with 206 by itself.
+async function fillVideoCache(env, key, cacheKey) {
+  const resolved = await resolveKey(env, key, null);
+  if (!resolved) return;
+  let response;
+  if (resolved.source === 'r2') {
+    response = objectResponse(resolved.object, guessContentType(key), {
+      'Content-Length': String(resolved.object.size),
+    });
+  } else {
+    if (resolved.response.status !== 200) return;
+    response = supabaseToResponse(resolved.response, key);
+  }
+  await caches.default.put(cacheKey, response);
+}
+
+function withCacheStatus(response, value) {
+  const headers = new Headers(response.headers);
+  headers.set('X-Media-Cache', value);
+  return new Response(response.body, { status: response.status, headers });
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (request.method !== 'GET' || !VIDEO_RE.test(url.pathname)) {
+      return serveMedia(request, env);
+    }
+
+    const cacheKey = url.origin + url.pathname; // ignore query strings
+    const range = request.headers.get('range');
+    const cached = await caches.default.match(
+      new Request(cacheKey, { headers: range ? { Range: range } : {} })
+    );
+    if (cached) return withCacheStatus(cached, 'HIT');
+
+    // Miss: answer right away, fill the cache in the background.
+    const response = await serveMedia(request, env);
+    if (response.ok) {
+      const key = decodeURIComponent(url.pathname.replace(/^\/media\//, '/').replace(/^\/+/, ''));
+      ctx.waitUntil(fillVideoCache(env, key, cacheKey).catch(() => {}));
+    }
+    return withCacheStatus(response, 'MISS');
+  },
+};
+
+async function serveMedia(request, env) {
     const url = new URL(request.url);
 
     let pathname = url.pathname;
@@ -221,5 +272,4 @@ export default {
     }
 
     return supabaseToResponse(resolved.response, key);
-  },
-};
+}
