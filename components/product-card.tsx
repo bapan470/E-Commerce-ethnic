@@ -7,6 +7,7 @@ import { Bell, ShoppingBag, Star, Zap } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { formatINR, discountPct } from '@/lib/format';
 import { getVariantDisplayName } from '@/lib/variant-display-name';
+import { fetchVariantBySlug } from '@/lib/variants-api';
 import { useCart, getVisibleBogoPromotion, formatBogoLabel, usePaymentDiscount } from '@/lib/cart-context';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -82,15 +83,41 @@ export default function ProductCard({
     setNotifyOpen(true);
   };
 
-  const quickAdd = (e: React.MouseEvent) => {
+  const quickAdd = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     if (!inStock) {
       router.push(`/product/${product.slug}`);
       return;
     }
-    const size = product.sizes[0];
-    addItem(inStock ? product : { ...product, inStock: false }, size, 1);
+    // The card shows the default colour, so add that colour (not the base one).
+    const slug = slugOverride || product.default_variant_slug || product.slug;
+    if (slug === product.slug) {
+      addItem(product, product.sizes[0], 1);
+      return;
+    }
+    const res = await fetchVariantBySlug(slug).catch(() => null);
+    if (!res) {
+      router.push(`/product/${slug}`);
+      return;
+    }
+    const v = res.variant;
+    const size = v.sizes.find((s) => s.stock_quantity > 0) ?? v.sizes[0];
+    addItem(
+      {
+        ...product,
+        slug: v.slug,
+        name: getVariantDisplayName(product.name, product.colors?.[0], v.color),
+        colors: [v.color],
+        images: v.images.length > 0 ? v.images : product.images,
+        price: size?.price_override ?? v.price_override ?? product.price,
+        sizes: size ? v.sizes.map((s) => s.size) : product.sizes,
+        stock_quantity: size ? size.stock_quantity : product.stock_quantity,
+        inStock: size ? size.stock_quantity > 0 : inStock,
+      },
+      size?.size ?? product.sizes[0],
+      1
+    );
   };
 
   // The category and collection labels sit inside the card's outer <Link>,

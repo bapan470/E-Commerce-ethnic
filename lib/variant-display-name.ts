@@ -26,6 +26,10 @@ export function getVariantDisplayName(
 
   const wholeWord = (word: string) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
 
+  // Already renamed (cart/order objects carry the colour name)? Don't swap twice,
+  // e.g. base "Pink" + variant "Rani Pink" must not become "Rani Rani Pink".
+  if (baseColor && wholeWord(baseColor.trim()).test(toColor) && wholeWord(toColor).test(name)) return name;
+
   // If the base colour is written in the name, swap it for the selected one.
   const fromColor = baseColor?.trim();
   if (fromColor && wholeWord(fromColor).test(name)) return name.replace(wholeWord(fromColor), toColor);

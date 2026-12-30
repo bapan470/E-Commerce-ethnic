@@ -65,6 +65,7 @@ export default function DiscoverQuickView({ product, onClose }: DiscoverQuickVie
     return {
       ...product,
       slug: variant.slug,
+      name: getVariantDisplayName(product.name, product.colors?.[0], variant.color),
       price: variant.price_override ?? product.price,
       images: variant.images.length > 0 ? variant.images : product.images,
       colors: [variant.color],
@@ -116,7 +117,8 @@ export default function DiscoverQuickView({ product, onClose }: DiscoverQuickVie
   };
 
   const handleAddToCart = () => {
-    if (!activeProduct.inStock) return;
+    // Wait for the colour to load, otherwise the base colour would be added.
+    if (switching || !activeProduct.inStock) return;
     addItem(activeProduct, selectedSize || activeProduct.sizes[0] || '', 1);
   };
 

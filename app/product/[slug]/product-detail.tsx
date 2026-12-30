@@ -403,6 +403,9 @@ export default function ProductDetail({
       // colour instead of the one actually bought. Now it always matches
       // whatever slug is in the address bar.
       slug: variant.slug,
+      // Same colour-correct title as the H1 and product tile, so cart,
+      // checkout, order, emails and invoice all get it. Slug is unchanged.
+      name: getVariantDisplayName(baseProduct.name, baseProduct.colors?.[0], variant.color),
       price: variant.price_override ?? baseProduct.price,
       images: variant.images.length > 0 ? variant.images : baseProduct.images,
       video_url: variant.video || baseProduct.video_url,
@@ -662,9 +665,8 @@ export default function ProductDetail({
   // variant's page that name needs swapping to match -- otherwise the H1,
   // share text, etc. contradict the URL/swatch/selected colour. See
   // lib/variant-display-name.ts.
-  const displayName = variant
-    ? getVariantDisplayName(product.name, baseProduct?.colors?.[0], variant.color)
-    : product.name;
+  // `product.name` already carries the selected colour (see the merge above).
+  const displayName = product.name;
 
   // SEO-friendly alt text, generated automatically from the product's own
   // details — never from the uploaded file's original name (which may just
