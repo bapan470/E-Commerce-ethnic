@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { verifyAdminToken, ADMIN_SESSION_COOKIE } from '@/lib/admin-auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { feedOfferId } from '@/lib/feed-ids';
+import { priceChangeReport } from '@/lib/price-change-report';
 
 export const dynamic = 'force-dynamic';
 type Db = ReturnType<typeof getSupabaseAdmin>;
@@ -51,21 +52,32 @@ async function feedItems(db: Db) {
   return items;
 }
 
-async function enabled(db: Db) {
-  const { data } = await db.from('settings').select('value').eq('key', 'price_suggestions').maybeSingle();
-  return !!(data?.value as { enabled?: boolean } | null)?.enabled;
-}
+type Config = { enabled?: boolean; remind_days?: number; last_upload?: string };
 
-export async function GET() {
+async function config(db: Db): Promise<Config> {
+  const { data } = await db.from('settings').select('value').eq('key', 'price_suggestions').maybeSingle();
+  return (data?.value as Config | null) ?? {};
+}
+async function saveConfig(db: Db, patch: Config) {
+  const value = { ...(await config(db)), ...patch };
+  const { error } = await db.from('settings').upsert({ key: 'price_suggestions', value }, { onConflict: 'key' });
+  if (error) throw error;
+}
+const enabled = async (db: Db) => !!(await config(db)).enabled;
+
+export async function GET(req: Request) {
   if (!(await isAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const db = getSupabaseAdmin();
   try {
-    if (!(await enabled(db))) return NextResponse.json({ enabled: false, items: [] });
+    if (new URL(req.url).searchParams.has('report')) return NextResponse.json({ report: await priceChangeReport(db) });
+    const cfg = await config(db);
+    if (!cfg.enabled) return NextResponse.json({ enabled: false, items: [] });
     const { data, error } = await db.from('price_suggestions').select('*');
     if (error) throw error;
     const live = new Map((await feedItems(db)).map((i) => [i.offerId, i.price]));
     const items = (data ?? []).filter((r) => live.has(r.offer_id)).map((r) => ({ ...r, current_price: live.get(r.offer_id) }));
-    return NextResponse.json({ enabled: true, items });
+    const lastUpload = cfg.last_upload ?? (data ?? []).map((r) => r.imported_at).sort().pop() ?? null;
+    return NextResponse.json({ enabled: true, items, lastUpload, remindDays: cfg.remind_days ?? 7 });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
@@ -79,8 +91,14 @@ export async function POST(req: Request) {
 
   try {
     if (body.action === 'toggle') {
-      const { error } = await db.from('settings').upsert({ key: 'price_suggestions', value: { enabled: !!body.enabled } }, { onConflict: 'key' });
-      if (error) throw error;
+      await saveConfig(db, { enabled: !!body.enabled });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (body.action === 'remind') {
+      const days = Math.floor(Number(body.days));
+      if (!(days >= 1 && days <= 90)) return fail('Din 1 se 90 ke beech rakhein');
+      await saveConfig(db, { remind_days: days });
       return NextResponse.json({ ok: true });
     }
 
@@ -103,6 +121,7 @@ export async function POST(req: Request) {
       if (del.error) throw del.error;
       const { error } = await db.from('price_suggestions').upsert(Array.from(rows.values()), { onConflict: 'offer_id' });
       if (error) throw error;
+      await saveConfig(db, { last_upload: new Date().toISOString() });
       return NextResponse.json({ matched: rows.size, unmatched });
     }
 
@@ -128,6 +147,11 @@ export async function POST(req: Request) {
       if (!upd.data?.length) return fail('Price update nahi hua', 500);
       const mark = await db.from('price_suggestions').update(undo ? { applied_at: null, old_price: null } : { applied_at: new Date().toISOString(), old_price: (before.data as any)[column] }).eq('offer_id', s.offer_id);
       if (mark.error) throw mark.error;
+
+      const log = undo
+        ? await db.from('price_change_log').update({ undone_at: new Date().toISOString() }).eq('offer_id', s.offer_id).is('undone_at', null)
+        : await db.from('price_change_log').insert({ offer_id: s.offer_id, product_id: s.product_id, label: s.label, is_variant: !!s.variant_id, size: s.size, old_price: (before.data as any)[column] ?? s.current_price ?? null, new_price: price });
+      if (log.error) console.error('price_change_log:', log.error.message);
 
       revalidatePath('/');
       revalidatePath('/category/[slug]', 'page');

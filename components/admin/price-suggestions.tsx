@@ -13,10 +13,11 @@ export interface Suggestion {
   current_price: number; suggested_price: number; applied_at: string | null;
   click_uplift: string | null; conversion_uplift: string | null; effectiveness: string | null;
 }
+const date = (d: string | number) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 type Calc = (price: number, cost: number | null) => { safeSettlement: number; safeProfit: number | null };
 
-async function call(body?: object) {
-  const res = await fetch('/api/admin/price-suggestions', body ? { method: 'POST', body: JSON.stringify(body) } : { cache: 'no-store' });
+async function call(body?: object, query = '') {
+  const res = await fetch('/api/admin/price-suggestions' + query, body ? { method: 'POST', body: JSON.stringify(body) } : { cache: 'no-store' });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
@@ -58,12 +59,16 @@ export function usePriceSuggestions(onChanged: () => unknown) {
   const [items, setItems] = useState<Suggestion[]>([]);
   const [busy, setBusy] = useState(false);
   const [only, setOnly] = useState(false);
+  const [lastUpload, setLastUpload] = useState<string | null>(null);
+  const [remindDays, setRemindDays] = useState(7);
 
   const load = useCallback(async () => {
     try {
       const d = await call();
       setEnabled(d.enabled);
       setItems(d.items);
+      setLastUpload(d.lastUpload ?? null);
+      setRemindDays(d.remindDays ?? 7);
     } catch (e: any) { toast.error(`Price suggestions: ${e.message}`); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -81,7 +86,8 @@ export function usePriceSuggestions(onChanged: () => unknown) {
     });
 
   return {
-    enabled, items, busy, setOnly,
+    enabled, items, busy, setOnly, lastUpload, remindDays,
+    saveDays: (days: number) => run(async () => { await call({ action: 'remind', days }); toast.success('Reminder save ho gaya'); }),
     only: enabled && only,
     toggle: (on: boolean) => run(async () => { await call({ action: 'toggle', enabled: on }); }),
     upload: (file: File) => run(async () => {
@@ -94,6 +100,64 @@ export function usePriceSuggestions(onChanged: () => unknown) {
 }
 type Api = ReturnType<typeof usePriceSuggestions>;
 
+function UploadReminder({ api }: { api: Api }) {
+  const due = api.lastUpload ? Date.parse(api.lastUpload) + api.remindDays * 86400000 : null;
+  const left = due ? Math.ceil((due - Date.now()) / 86400000) : 0;
+  return (
+    <div className="flex w-full flex-wrap items-center gap-2 text-xs">
+      {api.lastUpload && due ? (
+        <>
+          <span>Last upload: <b>{date(api.lastUpload)}</b></span>
+          <span>Agla upload: <b>{date(due)}</b></span>
+          <span className={left <= 0 ? 'font-semibold text-destructive' : 'text-muted-foreground'}>{left <= 0 ? 'Nayi CSV upload karne ka time ho gaya' : `${left} din baaki`}</span>
+        </>
+      ) : <span>Abhi tak upload nahi hua</span>}
+      <label className="ml-auto flex items-center gap-1">
+        Har
+        <input key={api.remindDays} type="number" min={1} max={90} defaultValue={api.remindDays} onBlur={(e) => { const d = Number(e.target.value); if (d !== api.remindDays) api.saveDays(d); }} className="w-14 rounded border border-border bg-background px-1" />
+        din me
+      </label>
+    </div>
+  );
+}
+
+function ReportButton() {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const load = async () => { try { setRows((await call(undefined, '?report=1')).report); } catch (e: any) { toast.error(e.message); } };
+  return (
+    <>
+      <Button type="button" size="sm" variant="outline" onClick={load}>Fayda report</Button>
+      {rows && (
+        <Dialog open onOpenChange={(o) => !o && setRows(null)}>
+          <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Price badalne ke baad kya hua</DialogTitle>
+              <DialogDescription>Change se pehle aur baad ke barabar din (max 30). Season aur ads ka asar bhi isme shamil hai.</DialogDescription>
+            </DialogHeader>
+            {!rows.length && <p className="text-sm">Abhi koi price apply nahi hua.</p>}
+            {rows.map((r) => (
+              <div key={r.id} className="rounded border border-border p-2 text-xs">
+                <p className="font-semibold">{r.name} {r.label && `(${r.label})`}</p>
+                <p>{r.oldPrice ? `${formatINR(r.oldPrice)} → ` : ''}{formatINR(r.newPrice)} · {date(r.appliedAt)}{r.undone && ' · undo ho chuka'}</p>
+                {r.days < 1 ? <p className="text-muted-foreground">Kam se kam 1 din baad data dikhega.</p> : (
+                  <table className="mt-1 w-full">
+                    <thead><tr className="text-left text-muted-foreground"><th>{r.days} din</th><th>Views</th><th>Cart</th><th>Bike pieces</th><th>Sales</th></tr></thead>
+                    <tbody>
+                      {[['Pehle', r.before], ['Baad', r.after]].map(([t, x]: any) => (
+                        <tr key={t}><td>{t}</td><td>{x.views}</td><td>{x.carts}</td><td>{x.units}</td><td>{formatINR(x.sales)}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            ))}
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 export function PriceSuggestionBar({ api }: { api: Api }) {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-border/60 bg-card p-3 text-sm">
@@ -105,10 +169,12 @@ export function PriceSuggestionBar({ api }: { api: Api }) {
           <Button type="button" size="sm" variant={api.only ? 'default' : 'outline'} onClick={() => api.setOnly(!api.only)}>
             Sirf suggestion wale products ({new Set(api.items.map((i) => i.product_id)).size})
           </Button>
+          <ReportButton />
           <label className="ml-auto text-xs">
             Report CSV upload karein{' '}
             <input type="file" accept=".csv,.tsv,.txt" disabled={api.busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) api.upload(f); e.target.value = ''; }} />
           </label>
+          <UploadReminder api={api} />
         </>
       )}
     </div>
@@ -126,7 +192,7 @@ export function RowSuggestions({ api, productId, name, calc }: { api: Api; produ
           <span className="text-muted-foreground">{s.label && `${s.label}: `}Google</span>
           <span className="font-semibold">{formatINR(s.suggested_price)}</span>
           {s.applied_at ? (
-            <button type="button" disabled={api.busy} onClick={() => api.undo(s)} className="underline">Applied, undo karein</button>
+            <button type="button" disabled={api.busy} onClick={() => api.undo(s)} className="underline">Applied {date(s.applied_at)}, undo karein</button>
           ) : (
             <>
               <button type="button" disabled={api.busy} onClick={() => api.apply(s)} className="rounded border border-primary px-1.5 text-primary">Apply {formatINR(Math.floor(s.suggested_price))}</button>
