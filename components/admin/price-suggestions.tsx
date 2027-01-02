@@ -57,6 +57,7 @@ export function usePriceSuggestions(onChanged: () => unknown) {
   const [enabled, setEnabled] = useState(false);
   const [items, setItems] = useState<Suggestion[]>([]);
   const [busy, setBusy] = useState(false);
+  const [only, setOnly] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -80,7 +81,8 @@ export function usePriceSuggestions(onChanged: () => unknown) {
     });
 
   return {
-    enabled, items, busy,
+    enabled, items, busy, setOnly,
+    only: enabled && only,
     toggle: (on: boolean) => run(async () => { await call({ action: 'toggle', enabled: on }); }),
     upload: (file: File) => run(async () => {
       const d = await call({ action: 'import', rows: await parseReport(file) });
@@ -100,6 +102,9 @@ export function PriceSuggestionBar({ api }: { api: Api }) {
       {api.enabled && (
         <>
           <span className="text-xs text-muted-foreground">{api.items.filter((i) => !i.applied_at).length} pending</span>
+          <Button type="button" size="sm" variant={api.only ? 'default' : 'outline'} onClick={() => api.setOnly(!api.only)}>
+            Sirf suggestion wale products ({new Set(api.items.map((i) => i.product_id)).size})
+          </Button>
           <label className="ml-auto text-xs">
             Report CSV upload karein{' '}
             <input type="file" accept=".csv,.tsv,.txt" disabled={api.busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) api.upload(f); e.target.value = ''; }} />

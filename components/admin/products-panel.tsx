@@ -839,6 +839,7 @@ export default function ProductsPanel() {
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
+      if (priceSuggestions.only && !priceSuggestions.items.some((i) => i.product_id === p.id)) return false;
       const vendorName = vendorNameById[p.id];
       const sourcing = sourcingByProduct[p.id];
 
@@ -873,7 +874,7 @@ export default function ProductsPanel() {
 
       return matchesQuery && matchesCategory && matchesStock && matchesVendor;
     });
-  }, [products, searchQuery, categoryFilter, stockFilter, vendorFilter, vendorNameById, vendorIdByProductId, vendorOptions]);
+  }, [products, searchQuery, categoryFilter, stockFilter, vendorFilter, vendorNameById, vendorIdByProductId, vendorOptions, priceSuggestions.only, priceSuggestions.items]);
 
   useEffect(() => {
     refresh();
