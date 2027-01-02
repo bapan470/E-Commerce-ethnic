@@ -813,6 +813,8 @@ export default function ProductDetail({
               activeSlug={variant?.slug ?? baseProduct.slug}
               onSelect={handleSelectVariant}
               baseVariant={baseVariant}
+              basePrice={baseProduct.price}
+              selectedSize={selectedSize}
             />
           </div>
         </div>

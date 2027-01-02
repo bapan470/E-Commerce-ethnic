@@ -6,6 +6,7 @@ import { fetchVariantBySlug, fetchVariantsForProduct, ProductVariant } from '@/l
 import { getPrefetchedVariant, setPrefetchedVariant } from '@/lib/variant-prefetch-cache';
 import { toPublicMediaUrl } from '@/lib/media-url';
 import { THUMB_BLUR_DATA_URL, isShimmerEnabled } from '@/lib/image-placeholder';
+import { formatINR } from '@/lib/format';
 
 export default function VariantSwatches({
   productId,
@@ -13,7 +14,12 @@ export default function VariantSwatches({
   activeSlug,
   onSelect,
   baseVariant,
+  basePrice,
+  selectedSize,
 }: {
+  /** Base product price, used by colours without their own price. */
+  basePrice: number;
+  selectedSize: string | null;
   productId: string;
   /** Server-fetched swatches (see app/product/[slug]/page.tsx). When present
    *  they render in the first HTML and the browser skips its own request. */
@@ -166,7 +172,7 @@ export default function VariantSwatches({
   // it changes (including on first mount, once the list has loaded) keeps
   // the highlighted colour actually visible no matter where it falls in
   // the list.
-  return <VariantSwatchList variants={variants} activeSlug={activeSlug} onSelect={onSelect} preloadReady={preloadReady} />;
+  return <VariantSwatchList basePrice={basePrice} selectedSize={selectedSize} variants={variants} activeSlug={activeSlug} onSelect={onSelect} preloadReady={preloadReady} />;
 }
 
 function VariantSwatchList({
@@ -174,7 +180,11 @@ function VariantSwatchList({
   activeSlug,
   onSelect,
   preloadReady,
+  basePrice,
+  selectedSize,
 }: {
+  basePrice: number;
+  selectedSize: string | null;
   variants: ProductVariant[];
   activeSlug?: string;
   onSelect: (variant: ProductVariant) => void;
@@ -211,6 +221,10 @@ function VariantSwatchList({
         {variants.map((v) => {
           const isActive = v.slug === activeSlug;
           const thumb = v.images[0];
+          // Same rule as the main price: size price, then colour price, then product price.
+          const sizes = v.product_variant_sizes ?? [];
+          const size = sizes.find((s) => s.size === selectedSize) ?? sizes[0];
+          const price = size?.price_override ?? v.price_override ?? basePrice;
           return (
             <button
               key={v.id}
@@ -258,6 +272,9 @@ function VariantSwatchList({
                 }`}
               >
                 {v.color}
+              </span>
+              <span className={`-mt-1 text-[11px] ${isActive ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+                {formatINR(price)}
               </span>
             </button>
           );

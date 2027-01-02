@@ -23,6 +23,8 @@ export interface ProductVariant {
   /** Optional short fabric/drape/try-on video for this colour. */
   video: string | null;
   price_override: number | null;
+  /** Per-size prices, loaded with the swatch list to show a price under each colour. */
+  product_variant_sizes?: { size: string; price_override: number | null }[];
   meta_title: string | null;
   meta_description: string | null;
   /** Unique on-page paragraph for this colour (styling tip / occasion
@@ -49,7 +51,7 @@ export async function fetchVariantsForProduct(productId: string): Promise<Produc
   const supabase = getSupabaseBrowser();
   const { data, error } = await supabase
     .from('product_variants')
-    .select('*')
+    .select('*, product_variant_sizes(size, price_override)')
     .eq('product_id', productId)
     .order('created_at', { ascending: true });
   if (error) throw error;
@@ -66,7 +68,7 @@ export async function fetchVariantsForProductServer(productId: string): Promise<
   const supabase = getServerSupabase();
   const { data, error } = await supabase
     .from('product_variants')
-    .select('*')
+    .select('*, product_variant_sizes(size, price_override)')
     .eq('product_id', productId)
     .order('created_at', { ascending: true });
   if (error) throw error;
