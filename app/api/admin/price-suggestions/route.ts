@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { verifyAdminToken, ADMIN_SESSION_COOKIE } from '@/lib/admin-auth';
 import { getSupabaseAdmin } from '@/lib/supabase-admin';
 import { feedOfferId } from '@/lib/feed-ids';
-import { priceChangeReport } from '@/lib/price-change-report';
+import { priceChangeReport, addSoldCounts } from '@/lib/price-change-report';
 
 export const dynamic = 'force-dynamic';
 type Db = ReturnType<typeof getSupabaseAdmin>;
@@ -77,7 +77,7 @@ export async function GET(req: Request) {
     const live = new Map((await feedItems(db)).map((i) => [i.offerId, i.price]));
     const items = (data ?? []).filter((r) => live.has(r.offer_id)).map((r) => ({ ...r, current_price: live.get(r.offer_id) }));
     const lastUpload = cfg.last_upload ?? (data ?? []).map((r) => r.imported_at).sort().pop() ?? null;
-    return NextResponse.json({ enabled: true, items, lastUpload, remindDays: cfg.remind_days ?? 7 });
+    return NextResponse.json({ enabled: true, items: await addSoldCounts(db, items), lastUpload, remindDays: cfg.remind_days ?? 7 });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,7 @@ import { formatINR } from '@/lib/format';
 
 export interface Suggestion {
   offer_id: string; product_id: string; variant_id: string | null; label: string;
+  sold: number; sold30: number;
   current_price: number; suggested_price: number; applied_at: string | null;
   click_uplift: string | null; conversion_uplift: string | null; effectiveness: string | null;
 }
@@ -58,7 +59,8 @@ export function usePriceSuggestions(onChanged: () => unknown) {
   const [enabled, setEnabled] = useState(false);
   const [items, setItems] = useState<Suggestion[]>([]);
   const [busy, setBusy] = useState(false);
-  const [only, setOnly] = useState(false);
+  const [view, setView] = useState<'all' | 'suggested' | 'sold'>('all');
+  const shown = useMemo(() => (view === 'sold' ? items.filter((i) => i.sold > 0) : items), [items, view]);
   const [lastUpload, setLastUpload] = useState<string | null>(null);
   const [remindDays, setRemindDays] = useState(7);
 
@@ -86,9 +88,9 @@ export function usePriceSuggestions(onChanged: () => unknown) {
     });
 
   return {
-    enabled, items, busy, setOnly, lastUpload, remindDays,
+    enabled, items: shown, all: items, busy, view, setView, lastUpload, remindDays,
     saveDays: (days: number) => run(async () => { await call({ action: 'remind', days }); toast.success('Reminder save ho gaya'); }),
-    only: enabled && only,
+    only: enabled && view !== 'all',
     toggle: (on: boolean) => run(async () => { await call({ action: 'toggle', enabled: on }); }),
     upload: (file: File) => run(async () => {
       const d = await call({ action: 'import', rows: await parseReport(file) });
@@ -166,8 +168,11 @@ export function PriceSuggestionBar({ api }: { api: Api }) {
       {api.enabled && (
         <>
           <span className="text-xs text-muted-foreground">{api.items.filter((i) => !i.applied_at).length} pending</span>
-          <Button type="button" size="sm" variant={api.only ? 'default' : 'outline'} onClick={() => api.setOnly(!api.only)}>
-            Sirf suggestion wale products ({new Set(api.items.map((i) => i.product_id)).size})
+          <Button type="button" size="sm" variant={api.view === 'suggested' ? 'default' : 'outline'} onClick={() => api.setView(api.view === 'suggested' ? 'all' : 'suggested')}>
+            Sirf suggestion wale products ({new Set(api.all.map((i) => i.product_id)).size})
+          </Button>
+          <Button type="button" size="sm" variant={api.view === 'sold' ? 'default' : 'outline'} onClick={() => api.setView(api.view === 'sold' ? 'all' : 'sold')}>
+            Sirf bike hue ({new Set(api.all.filter((i) => i.sold > 0).map((i) => i.product_id)).size})
           </Button>
           <ReportButton />
           <label className="ml-auto text-xs">
@@ -191,6 +196,7 @@ export function RowSuggestions({ api, productId, name, calc }: { api: Api; produ
         <div key={s.offer_id} className="flex flex-wrap items-center gap-1 text-[11px]">
           <span className="text-muted-foreground">{s.label && `${s.label}: `}Google</span>
           <span className="font-semibold">{formatINR(s.suggested_price)}</span>
+          <span className={s.sold > 0 ? 'font-semibold text-green-700' : 'text-muted-foreground'}>· Bika: {s.sold}{s.sold > 0 && ` (30 din: ${s.sold30})`}</span>
           {s.applied_at ? (
             <button type="button" disabled={api.busy} onClick={() => api.undo(s)} className="underline">Applied {date(s.applied_at)}, undo karein</button>
           ) : (

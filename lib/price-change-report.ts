@@ -55,3 +55,25 @@ export async function priceChangeReport(db: ReturnType<typeof getSupabaseAdmin>)
     };
   });
 }
+
+/** Pieces sold per suggested colour/size: all time and last 30 days. */
+export async function addSoldCounts(db: ReturnType<typeof getSupabaseAdmin>, rows: any[]) {
+  const orders = await pages((a, b) => db.from('orders').select('items, status, created_at').order('id').range(a, b));
+  const recent = Date.now() - 30 * DAY;
+  return rows.map((row) => {
+    const color = String(row.label).split(' / ')[0];
+    let sold = 0, sold30 = 0;
+    for (const o of orders) {
+      if (['cancelled', 'failed'].includes(o.status)) continue;
+      for (const it of Array.isArray(o.items) ? o.items : []) {
+        if (it.product_id !== row.product_id) continue;
+        if (color && it.color !== color && !(!row.variant_id && !it.color)) continue;
+        if (row.size && it.size && it.size !== row.size) continue;
+        const qty = Number(it.quantity) || 0;
+        sold += qty;
+        if (Date.parse(o.created_at) >= recent) sold30 += qty;
+      }
+    }
+    return { ...row, sold, sold30 };
+  });
+}
