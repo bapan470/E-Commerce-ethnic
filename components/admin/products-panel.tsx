@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
+import { usePriceSuggestions, PriceSuggestionBar, RowSuggestions } from '@/components/admin/price-suggestions';
 import {
   Dialog,
   DialogContent,
@@ -577,6 +578,7 @@ function SettlementPreview({
 export default function ProductsPanel() {
   const { products, categories, loading, refresh } = useProducts();
   const { paymentDiscount } = usePaymentDiscount();
+  const priceSuggestions = usePriceSuggestions(refresh);
 
   // Phase 2, Part 5 — "Vendor Submissions" lives as a second tab inside
   // this same Products panel (same pattern already used for colour/size
@@ -1494,6 +1496,7 @@ export default function ProductsPanel() {
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+          <PriceSuggestionBar api={priceSuggestions} />
           <div className="hidden grid-cols-12 gap-3 border-b border-border/60 bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground sm:grid">
             <div className="col-span-3">Product</div>
             <div className="col-span-1">Vendor</div>
@@ -1594,6 +1597,12 @@ export default function ProductsPanel() {
                       )}
                     </div>
                   )}
+                  <RowSuggestions
+                    api={priceSuggestions}
+                    productId={p.id}
+                    name={p.name}
+                    calc={(price, cost) => calcSafeProfit(price, cost, shippingSettings, paymentDiscount)}
+                  />
                 </div>
                 <div className="col-span-2 flex items-center gap-1 sm:col-span-1">
                   <button
